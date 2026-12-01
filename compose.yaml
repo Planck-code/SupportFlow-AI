@@ -61,5 +61,23 @@ services:
       mysql:
         condition: service_healthy
 
+  web:
+    build: ./web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8081}:80"
+
+  mock-ai:
+    profiles: ["demo"]
+    build:
+      context: .
+      target: mock-ai
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_started
+
 volumes:
   mysql_data:

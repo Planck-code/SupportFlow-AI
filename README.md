@@ -13,6 +13,36 @@ flowchart LR
 
 Go Module 要求 Go 1.27.0，API 采用 Gin、GORM、bcrypt、HS256 JWT 和 slog。数据库结构通过 golang-migrate 编号 SQL 管理。转派、回复和状态变更使用同一工单行锁，业务写入与操作事件在同一事务提交。设计细节和历次实测见 [架构](docs/ARCHITECTURE.md)、[路线与验收](docs/ROADMAP.md)、[需求](docs/PRD.md) 和 [M1～M9 开发笔记与 Postman 示例](docs/MVP-HISTORY.md)。
 
+## Vue 工单工作台
+
+普通用户、客服与管理员使用同一登录页。实际浏览器截图：[用户工单](docs/screenshots/user-tickets.png) · [客服对话与 AI 建议](docs/screenshots/agent-analysis.png) · [管理员列表](docs/screenshots/admin-tickets.png)。
+
+**Docker 演示。** 按下节准备独立 Compose 项目、执行迁移并初始化管理员。在演示项目的 `.env.demo` 设置 `WEB_PORT=18081`、`AI_BASE_URL=http://127.0.0.1:19090/v1`、`AI_MODEL=local-demo`，给 `AI_API_KEY` 填入本地随机测试字符串。使用下节的 DemoCompose 函数在根目录执行：
+
+```powershell
+DemoCompose --profile demo up -d --build --wait api mock-ai web
+```
+
+打开 `http://127.0.0.1:18081`。Nginx 托管网页并将同源 `/api/` 请求交给 Go。mock 与 API 共享回环网络，预设标题 `A3 synthetic provider outage` 可复现模型故障。Nginx 代理读取超时为 300 秒；若显著调大后端 AI_TIMEOUT，应给代理预留模型与终态保存时间。
+
+**本地开发。** 启动 Go API 后，在 web 目录使用 Node 24 执行：
+
+```powershell
+npm ci
+$env:API_PROXY_TARGET = 'http://127.0.0.1:8080'
+npm run dev
+# 单独构建生产静态文件
+npm run build
+```
+
+访问 Vite 输出的本机地址。三角色演示顺序如下。
+
+1. 管理员登录，在「工作人员」创建两名客服。普通用户注册并登录，在「我的工单」新建工单。
+2. 客服从「未分配队列」认领，查看详情并生成 AI 建议。用户追加消息后，客服刷新或在发送前复查旧建议，重新分析后复制、编辑并主动发送。客服可提高优先级并解决工单，用户可重开或关闭。
+3. 在另一张工单上由管理员分配、转派。原客服刷新后失去详情访问权。管理员可凭已知运行 ID 查询建议；普通用户只看到自己的工单、消息与事件。
+
+**浏览器回归。** 在隔离模拟环境设置进程变量 E2E_URL（网页回环地址）、E2E_ADMIN_EMAIL、E2E_ADMIN_PASSWORD、E2E_LOCAL_MOCK=1 和 E2E_MODEL（默认 local-demo），在 web 目录执行 `npm run test:e2e`。测试使用已安装的 Edge；可用 E2E_BROWSER=chrome 选择 Chrome。每轮创建独立账号、工单及演示消息。E2E_SCREENSHOTS 可指定截图目录。A3 真实供应商端到端验收仍为独立待办。
+
 ## 从空环境启动 Docker 演示
 
 使用支持 Linux 容器的 Docker Desktop、Docker Compose v2 或更新版本，以及 Windows PowerShell 5.1 或 PowerShell 7。容器模式的构建、迁移和演示都可在没有宿主机 Go 的环境中运行。首次构建需要能下载 Docker 官方镜像和 go.sum 对应的模块。

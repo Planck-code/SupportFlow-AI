@@ -12,6 +12,9 @@
 **/*_test.go
 !migrations/
 !migrations/*.sql
+!scripts/
+!scripts/mock-ai/
+!scripts/mock-ai/main.go
 **/secrets/**
 **/.git/**
 **/.env*

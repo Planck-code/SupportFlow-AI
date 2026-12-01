@@ -1,13 +1,13 @@
 # SupportFlow AI 架构设计
 
-> 状态：第一阶段 MVP 与 A1、A2 已验收。
-> 更新日期：2026-11-26。
+> 状态：A4 已通过本地模拟供应商浏览器联调，A3 真实供应商验收暂缓。
+> 更新日期：2026-12-01。
 > 业务规则以 [PRD.md](PRD.md) 为准，开发顺序见 [ROADMAP.md](ROADMAP.md)。
 
 ## 1. 单体架构与执行流程
 
 ```text
-HTTP 客户端 / 后续 Vue 演示端
+HTTP 客户端 / Vue 工作台（Vite 或 Nginx 同源代理）
         ↓
 Gin 路由与中间件（请求 ID、日志、认证、粗粒度角色检查）
         ↓
@@ -77,7 +77,7 @@ docs/
   PRD.md
   ARCHITECTURE.md
   ROADMAP.md
-web/                   # A4 才创建 Vue 演示端
+web/                   # Vue 3、Element Plus、Router、Pinia 与 Axios
 ```
 
 根目录包含 `go.mod`、`go.sum`、README、Dockerfile、Compose 配置和 `.env.example`。`scripts/demo-mvp.ps1` 通过公开 HTTP 接口演示 MVP，`scripts/run-go.ps1` 支持宿主机开发。
@@ -310,6 +310,8 @@ M7 的两个动作共用 `Tickets.Transaction`。Service 按主键用 `SELECT ..
 - 不主动发送账号邮箱、密码哈希或令牌。用户正文可能含个人信息，演示默认使用脱敏样例，不承诺自动识别所有敏感内容。
 - 工单和消息作为不可信数据传入模型，不接受其改变系统指令、调用工具或自动执行动作。
 - 模型失败不回滚或修改工单，不自动分类、分配或发送回复。
+
+A4 中，`web/src/stores/session.js` 通过 /users/me 恢复当前身份；令牌放在标签页的 sessionStorage。Axios 处理 Bearer 与错误提示，路由按角色展示入口，资源权限仍由 Go 和 MySQL 判定。列表状态卡来自相同可见范围的分页 total。详情加载消息和事件，转派导致的 404 会清空已加载内容。AI 面板只展示本次或指定 ID 的记录，按纯文本渲染，并在发送引用建议前重新 GET 校验。前端复用普通消息接口，模型密钥只配置在 API 服务。
 
 ## 8. 后端增强与验证原则
 
