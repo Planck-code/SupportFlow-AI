@@ -26,7 +26,7 @@ type AI struct {
 func LoadAI() (AI, error) {
 	timeout, err := time.ParseDuration(envDefault("AI_TIMEOUT", "20s"))
 	if err != nil {
-		return AI{}, fmt.Errorf("%w: AI_TIMEOUT must be a positive duration", ErrAIConfig)
+		return AI{}, fmt.Errorf("%w: AI_TIMEOUT must be positive and at most 20s", ErrAIConfig)
 	}
 	cfg := AI{BaseURL: os.Getenv("AI_BASE_URL"), APIKey: os.Getenv("AI_API_KEY"), Model: os.Getenv("AI_MODEL"), Timeout: timeout}
 	if _, err := cfg.Endpoint(); err != nil {
@@ -38,8 +38,8 @@ func LoadAI() (AI, error) {
 // Endpoint validates typed configurations as well as environment configuration.
 // Errors identify the field without including its value.
 func (c AI) Endpoint() (string, error) {
-	if c.Timeout <= 0 {
-		return "", fmt.Errorf("%w: AI_TIMEOUT must be a positive duration", ErrAIConfig)
+	if c.Timeout <= 0 || c.Timeout > MaxModelTimeout {
+		return "", fmt.Errorf("%w: AI_TIMEOUT must be positive and at most 20s", ErrAIConfig)
 	}
 	if !utf8.ValidString(c.Model) || utf8.RuneCountInString(c.Model) > 255 || strings.TrimSpace(c.Model) == "" || strings.TrimSpace(c.Model) != c.Model || strings.IndexFunc(c.Model, unicode.IsControl) >= 0 {
 		return "", fmt.Errorf("%w: AI_MODEL must be a nonblank model name", ErrAIConfig)

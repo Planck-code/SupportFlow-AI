@@ -10,6 +10,7 @@ import (
 
 	"github.com/Planck-code/SupportFlow-AI/internal/auth"
 	"github.com/Planck-code/SupportFlow-AI/internal/dto"
+	"github.com/Planck-code/SupportFlow-AI/internal/middleware"
 	"github.com/Planck-code/SupportFlow-AI/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -73,7 +74,7 @@ func LoginUser(login LoginService, limit LoginLimiter) gin.HandlerFunc {
 		case errors.Is(err, service.ErrInvalidCredentials):
 			writeError(c, 401, "invalid_credentials", "invalid email or credentials")
 		case err != nil:
-			writeError(c, 500, "internal_error", "internal server error")
+			middleware.DatabaseError(c, err)
 		default:
 			c.Header("Cache-Control", "no-store")
 			c.JSON(http.StatusOK, dto.LoginResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: int64(auth.AccessTokenLifetime.Seconds())})

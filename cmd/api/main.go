@@ -2,13 +2,21 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	drivermysql "github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/Planck-code/SupportFlow-AI/internal/ai"
 	"github.com/Planck-code/SupportFlow-AI/internal/auth"
@@ -24,82 +32,118 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	cfg, err := config.Load()
+	stop, restore := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(stop, logger)
+	restore()
 	if err != nil {
-		logger.Error("invalid configuration", "error", err)
+		logger.Error("API exited", "reason", err)
 		os.Exit(1)
 	}
+}
 
+type quietRedisLog struct{}
+
+func (quietRedisLog) Printf(context.Context, string, ...interface{}) {}
+
+func run(stop context.Context, logger *slog.Logger) error {
+	redis.SetLogger(quietRedisLog{})
+	if err := drivermysql.SetLogger(log.New(io.Discard, "", 0)); err != nil {
+		return errors.New("cannot configure database logging")
+	}
+	settings, err := config.LoadHTTP()
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	redisCfg, err := config.LoadRedis()
+	if err != nil {
+		return err
+	}
 	secret, err := config.LoadJWT()
 	if err != nil {
-		logger.Error("invalid configuration", "error", err)
-		os.Exit(1)
+		return err
 	}
 	tokens, err := auth.NewJWT(secret)
 	if err != nil {
-		logger.Error("cannot initialize JWT signing")
-		os.Exit(1)
+		return errors.New("cannot initialize JWT signing")
 	}
 	gin.SetMode(gin.ReleaseMode)
 	dbCfg, err := config.LoadDatabase()
 	if err != nil {
-		logger.Error("invalid configuration", "error", err)
-		os.Exit(1)
+		return err
 	}
 	db, err := database.Open(dbCfg)
 	if err != nil {
-		logger.Error("cannot initialize database pool")
-		os.Exit(1)
+		return errors.New("cannot initialize database pool")
 	}
 	pool, err := db.DB()
 	if err != nil {
-		logger.Error("cannot access database pool")
-		os.Exit(1)
+		return errors.New("cannot access database pool")
 	}
-	defer pool.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+
+	ctx, cancel := context.WithTimeout(stop, 2*time.Second)
 	err = pool.PingContext(ctx)
 	cancel()
 	if err != nil {
 		logger.Warn("database unavailable; readiness will return 503")
 	}
-	users := repository.NewUsers(db)
+	users := repository.NewUsersWithTimeout(db, settings.Query)
 	registration := service.NewRegistration(users)
 	login, err := service.NewLogin(users, tokens)
 	if err != nil {
-		logger.Error("cannot initialize login service")
-		os.Exit(1)
+		pool.Close()
+		return errors.New("cannot initialize login service")
 	}
-	ticketRepo := repository.NewTickets(db)
+	ticketRepo := repository.NewTicketsWithTimeout(db, settings.Query)
 	var aiClient ai.Client
+	closeAI := func() {}
 	aiCfg, err := config.LoadAI()
 	if err == nil {
-		aiClient, err = ai.NewClient(aiCfg)
+		client, createErr := ai.NewClient(aiCfg)
+		err = createErr
+		if err == nil {
+			aiClient = client
+			closeAI = client.CloseIdleConnections
+		}
 	}
 	if err != nil {
 		logger.Info("AI analysis unavailable")
 	}
 	tickets := handler.Tickets{Service: service.NewTicketService(ticketRepo), AI: service.NewAIRuns(ticketRepo, aiClient, aiCfg.Model)}
-	redisCfg, err := config.LoadRedis()
-	if err != nil {
-		logger.Error("invalid configuration", "error", err)
-		os.Exit(1)
-	}
 	limiter := ratelimit.New(redisCfg, pool)
-	defer limiter.Close()
-	routes := router.New(logger, pool, registration, login, middleware.Authenticate(tokens, users), users, tickets, limiter)
+	drain := new(drainState)
+	routes := router.New(logger, pool, registration, login, middleware.Authenticate(tokens, users), users, tickets, limiter, drain.admit)
+	cleanup := func() error { return closeDependencies(closeAI, limiter, pool) }
 	if err := routes.SetTrustedProxies(redisCfg.TrustedProxies); err != nil {
-		logger.Error("invalid trusted proxies")
-		os.Exit(1)
+		cleanup()
+		return errors.New("invalid trusted proxies")
 	}
-	server := &http.Server{
-		Addr:              ":" + strconv.Itoa(cfg.Port),
+	server := httpServer(routes, settings)
+	server.Addr = ":" + strconv.Itoa(cfg.Port)
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		cleanup()
+		return errors.New("HTTP listen failed")
+	}
+	return serve(stop, server, listener, drain, settings.Shutdown, cleanup, logger)
+}
+
+func httpServer(routes http.Handler, settings config.HTTP) *http.Server {
+	return &http.Server{
 		Handler:           routes,
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: settings.ReadHeader,
+		ReadTimeout:       settings.Read,
+		WriteTimeout:      settings.Write,
+		IdleTimeout:       settings.Idle,
+		ErrorLog:          log.New(io.Discard, "", 0),
 	}
-	logger.Info("starting HTTP server", "addr", server.Addr)
-	if err := server.ListenAndServe(); err != nil {
-		logger.Error("HTTP server stopped", "error", err)
-		os.Exit(1)
-	}
+}
+
+func closeDependencies(closeAI func(), limiter, pool io.Closer) error {
+	closeAI()
+	return errors.Join(limiter.Close(), pool.Close())
 }

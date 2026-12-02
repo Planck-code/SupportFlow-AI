@@ -25,6 +25,7 @@ func RequestLog(logger *slog.Logger) gin.HandlerFunc {
 			"request_id", requestID,
 			"method", c.Request.Method,
 			"route", route,
+			"failure_code", c.GetString("failure_code"),
 			"status", c.Writer.Status(),
 			"duration_ms", time.Since(start).Milliseconds(),
 		)

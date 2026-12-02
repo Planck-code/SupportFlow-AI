@@ -1,6 +1,6 @@
 # Run in a fresh PowerShell 7 process from the repository root.
 # This disposable project owns its network, volume, generated identities and mock provider.
-param([string]$ProxySubnet='172.30.74.0/28',[string]$WebIP='172.30.74.2',[string]$ApiIP='172.30.74.3')
+param([string]$ProxySubnet='172.30.74.0/28',[string]$WebIP='172.30.74.2',[string]$ApiIP='172.30.74.3',[switch]$B3)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $project='supportflow-b1-'+[guid]::NewGuid().ToString('N')
@@ -45,6 +45,7 @@ $env:LOGIN_LIMIT_WINDOW='60s'
 $env:E2E_ACCOUNT_LIMIT='5'
 $env:TEST_DATABASE_NAME='supportflow_b1_test'
 $env:WEB_PORT=$env:DB_PORT=$env:PORT=$env:REDIS_PORT='0'
+if ($B3) { $env:SHUTDOWN_TIMEOUT='9s'; $env:AI_TIMEOUT='20s' }
 $started=$false
 try {
     Compose config --quiet
@@ -70,6 +71,11 @@ try {
         return (Assert-Status POST "$api/api/v1/auth/login" $credentials $null 200).access_token
     }
     $token=Login
+    if ($B3) {
+        . (Join-Path $PSScriptRoot 'test-b3-shutdown.ps1')
+        Test-ContainerShutdown
+        return
+    }
     $apiID=Compose ps -q api
     $apiStarted=docker inspect --format '{{.State.StartedAt}}' $apiID
     $redisID=Compose ps -q redis

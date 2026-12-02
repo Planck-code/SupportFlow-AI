@@ -13,6 +13,36 @@ flowchart LR
 
 Go Module 要求 Go 1.27.0，API 采用 Gin、GORM、bcrypt、HS256 JWT 和 slog。数据库结构通过 golang-migrate 编号 SQL 管理。转派、回复和状态变更使用同一工单行锁，业务写入与操作事件在同一事务提交。设计细节和历次实测见 [架构](docs/ARCHITECTURE.md)、[路线与验收](docs/ROADMAP.md)、[需求](docs/PRD.md) 和 [M1～M9 开发笔记与 Postman 示例](docs/MVP-HISTORY.md)。
 
+## B3 服务运行可靠性
+
+API 收到 Windows 控制台中断或 Linux SIGTERM 后，关闭监听器并等待已接收的请求。默认总退出预算为 45 秒。前 40 秒允许在途请求完成；超过宽限期时取消请求 Context、关闭 HTTP 连接，再给事务回滚和 AI 终态处理最多 4 秒，最后预留 1 秒关闭依赖。正常排空后立即释放 AI 空闲连接、Redis 客户端及 MySQL 连接池。监听失败、资源关闭失败或总预算耗尽时进程返回非零。Compose 给 API 60 秒停止时间。自定义部署也应让容器停止等待时间大于应用总预算。
+
+| API 环境变量 | 默认值 | 用途和约束 |
+|---|---|---|
+| HTTP_READ_HEADER_TIMEOUT | 5s | 读完请求头，须小于等于完整读取预算 |
+| HTTP_READ_TIMEOUT | 10s | 从连接开始读取请求头和正文，最大 10s |
+| HTTP_WRITE_TIMEOUT | 40s | HTTP/1 响应写入期限，最大 50s，含读取正文、处理业务的时间 |
+| HTTP_IDLE_TIMEOUT | 60s | 等待同一连接的下一个请求 |
+| DB_QUERY_TIMEOUT | 2s | 单次仓储操作或整个事务，共享池等待、SQL 和锁等待预算，上限 2s |
+| SHUTDOWN_TIMEOUT | 45s | 应用总退出预算，须大于 5s 且不超过 55s |
+
+以上均要求正的 Go duration，配置错误会阻止 API 启动。admin、migrate 和工具容器单独读取所需配置。驱动连接及读写仍由 `DB_TIMEOUT` 控制。普通业务 Context 从 HTTP 请求派生，总预算 10 秒。客户端取消或更早的截止时间沿 Service 和 GORM 传递。套接字读写期限只约束网络 I/O，查询与模型调用靠各自的 Context 停止。bcrypt 等同步计算只能在返回后继续检查取消状态。
+
+AI POST 单独计时。写入期限的下限为请求读取预算 + 两次查询预算（认证和快照事务）+ 20 秒模型上限 + 3 秒终态写入与权限回读 + 1 秒响应余量。按默认值下限为 38 秒。模型调用在快照事务提交后执行一次；`AI_TIMEOUT` 可设为大于 0、最多 20 秒。无效 AI 配置仅停用生成。模型结束后的独立 Context 让请求断开后仍有机会保存终态。Nginx 上游读取等待 55 秒；浏览器普通请求等待 15 秒，AI POST 等待 60 秒。数据库超时返回 `504 database_timeout`，模型超时返回 `504 ai_timeout`。超时或断线时写入结果可能不确定，应先刷新工单、事件或已知运行记录再决定下一步。
+
+API 与 Nginx 限制单个请求体为 128 KiB。最长标题 120 个字符和正文 10000 个字符即使全部使用 JSON UTF-16 代理对转义，也只占 121440 字节，余量可容纳字段名等 JSON 结构。超限返回 `413 body_too_large`。API 同样检查未声明长度的分块请求。登录限流每次检查保留独立的 1 秒上限，包括账号排序权重查询及 Redis 访问。健康检查沿用 `/healthz` 和 `/readyz`；后者检查 MySQL，排空期间仍能送达的就绪请求返回 503。
+
+在项目根目录执行下列命令。停机脚本使用独立 Linux 容器、随机凭据和本地模拟模型，临时将总退出预算调为 9 秒以验证强制取消。全量脚本另行运行真实 MySQL、Redis 与浏览器检查。前端依赖及 Edge 的准备方法见下方 B1 和 Vue 说明。
+
+```powershell
+go test -count=1 ./...
+go vet ./...
+go build -o ./.cache/ ./cmd/api ./cmd/admin ./cmd/migrate
+pwsh -NoProfile -File ./scripts/test-b1.ps1 -B3
+$env:B2_BROWSER = '1'
+pwsh -NoProfile -File ./scripts/test-b1.ps1
+```
+
 ## B2 管理员工单统计
 
 管理员访问 `GET /api/v1/admin/ticket-stats` 可一次取得 `total`、`open`、`in_progress`、`resolved`、`closed`。支持 `category` 和 `assignee_id`，或用 `unassigned=true` 筛选未分配工单。卡片保留当前分类和负责人范围，切换状态只刷新列表。空范围显示 0，统计不可用时显示破折号。普通用户与客服沿用各自有权访问的列表。
@@ -59,7 +89,7 @@ pwsh -NoProfile -File ./scripts/test-b1.ps1
 DemoCompose --profile demo up -d --build --wait redis api mock-ai web
 ```
 
-打开 `http://127.0.0.1:18081`。Nginx 托管网页并将同源 `/api/` 请求交给 Go。mock 与 API 共享回环网络，预设标题 `A3 synthetic provider outage` 可复现模型故障。Nginx 代理读取超时为 300 秒；若显著调大后端 AI_TIMEOUT，应给代理预留模型与终态保存时间。
+打开 `http://127.0.0.1:18081`。Nginx 托管网页并将同源 `/api/` 请求交给 Go。mock 与 API 共享回环网络，预设标题 `A3 synthetic provider outage` 可复现模型故障。Nginx 代理读取超时为 55 秒，AI POST 的浏览器等待上限为 60 秒。
 
 **本地开发。** 启动 Go API 后，在 web 目录使用 Node 24 执行：
 
@@ -170,7 +200,7 @@ DemoCompose ps
 | `AI_BASE_URL` | 供应商给出的 HTTPS 基址，保留其版本前缀。例如 `https://provider.example/v1` 会请求 `/v1/chat/completions`。已有完整端点时直接使用，末尾斜杠可省略。仅回环地址允许 HTTP |
 | `AI_API_KEY` | 运行时 Bearer 密钥，填入本地忽略的 env 文件。Compose 只将模型配置传入 API 容器 |
 | `AI_MODEL` | 供应商模型标识 |
-| `AI_TIMEOUT` | 正的 Go duration，例如 `20s`。默认 20 秒；调用者更早取消或到期时提前结束 |
+| `AI_TIMEOUT` | 正的 Go duration，上限和默认值均为 20 秒；调用者更早取消或到期时提前结束 |
 
 测试命令为 `go test -count=1 -v ./internal/ai/... ./internal/config`。协议测试在本机用 `httptest` 启动模拟供应商；业务测试可注入 `aitest.Fake`。真实供应商验证安排在 A3。超时、取消、网络、HTTP 状态和非法输出的判断方式见[架构说明](docs/ARCHITECTURE.md#71-a1-模型通信)。
 

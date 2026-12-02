@@ -8,18 +8,31 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/Planck-code/SupportFlow-AI/internal/config"
 	"github.com/Planck-code/SupportFlow-AI/internal/dto"
 	"github.com/Planck-code/SupportFlow-AI/internal/model"
 )
 
-type Tickets struct{ db *gorm.DB }
+type Tickets struct {
+	db      *gorm.DB
+	timeout time.Duration
+}
 
-func NewTickets(db *gorm.DB) *Tickets { return &Tickets{db} }
+func NewTickets(db *gorm.DB) *Tickets { return NewTicketsWithTimeout(db, config.DefaultQueryTimeout) }
+func NewTicketsWithTimeout(db *gorm.DB, timeout time.Duration) *Tickets {
+	return &Tickets{db: db, timeout: timeout}
+}
 
-func (r *Tickets) Transaction(ctx context.Context, work func(*Tickets) error) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return work(NewTickets(tx))
+func (r *Tickets) Transaction(ctx context.Context, work func(context.Context, *Tickets) error) error {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return work(ctx, &Tickets{db: tx, timeout: r.timeout})
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 func (r *Tickets) Lock(ctx context.Context, id uint64) (model.Ticket, error) {
@@ -83,6 +96,8 @@ func (r *Tickets) visible(ctx context.Context, s TicketScope) *gorm.DB {
 }
 
 func (r *Tickets) Find(ctx context.Context, s TicketScope, id uint64) (model.Ticket, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	var t model.Ticket
 	err := r.visible(ctx, s).Where("id = ?", id).Take(&t).Error
 	return t, err
@@ -116,6 +131,8 @@ func (r *Tickets) filtered(ctx context.Context, s TicketScope, f dto.TicketFilte
 }
 
 func (r *Tickets) Stats(ctx context.Context, f dto.TicketFilter) (dto.TicketStats, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	var rows []struct {
 		Status string
 		N      int64
@@ -139,11 +156,15 @@ func (r *Tickets) Stats(ctx context.Context, f dto.TicketFilter) (dto.TicketStat
 }
 
 func (r *Tickets) List(ctx context.Context, s TicketScope, f dto.TicketFilter, p dto.Page) ([]dto.TicketSummary, int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	q := r.filtered(ctx, s, f)
 	return pageRows[dto.TicketSummary](q, "id, requester_id, assignee_id, title, category, priority, status, created_at, updated_at", "created_at DESC, id DESC", p)
 }
 
 func (r *Tickets) Queue(ctx context.Context, category string, p dto.Page) ([]dto.QueueItem, int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	q := r.db.WithContext(ctx).Model(&model.Ticket{}).Where("status = 'open' AND assignee_id IS NULL")
 	if category != "" {
 		q = q.Where("category = ?", category)
@@ -152,6 +173,8 @@ func (r *Tickets) Queue(ctx context.Context, category string, p dto.Page) ([]dto
 }
 
 func (r *Tickets) Events(ctx context.Context, s TicketScope, id uint64, p dto.Page) ([]dto.Event, int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	parent, err := r.visibleTicketID(ctx, s, id)
 	if err != nil {
 		return nil, 0, err
@@ -179,6 +202,8 @@ func (r *Tickets) InsertMessage(ctx context.Context, msg *model.TicketMessage) e
 }
 
 func (r *Tickets) Messages(ctx context.Context, s TicketScope, id uint64, p dto.Page) ([]dto.Message, int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	parent, err := r.visibleTicketID(ctx, s, id)
 	if err != nil {
 		return nil, 0, err

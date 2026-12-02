@@ -28,7 +28,7 @@ func (s *TicketService) Assign(ctx context.Context, u dto.UserResponse, id, targ
 
 func (s *TicketService) changeAssignment(ctx context.Context, actor, id, target uint64, requiredRole string) (dto.TicketDetail, error) {
 	var result dto.TicketDetail
-	err := s.repo.Transaction(ctx, func(tx *repository.Tickets) error {
+	err := s.repo.Transaction(ctx, func(ctx context.Context, tx *repository.Tickets) error {
 		claiming := requiredRole == model.RoleAgent
 		var snapshotRole string
 		var err error
@@ -152,7 +152,7 @@ func (s *TicketService) Create(ctx context.Context, u dto.UserResponse, in dto.C
 		return dto.TicketDetail{}, ErrInvalidInput
 	}
 	t := model.Ticket{RequesterID: u.ID, Title: in.Title, Description: in.Description, Category: *in.Category, Priority: "normal", Status: "open"}
-	err := s.repo.Transaction(ctx, func(tx *repository.Tickets) error {
+	err := s.repo.Transaction(ctx, func(ctx context.Context, tx *repository.Tickets) error {
 		if err := tx.Insert(ctx, &t); err != nil {
 			return err
 		}

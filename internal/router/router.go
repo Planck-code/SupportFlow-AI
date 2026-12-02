@@ -13,7 +13,7 @@ import (
 	"github.com/Planck-code/SupportFlow-AI/internal/service"
 )
 
-func New(logger *slog.Logger, db handler.Pinger, registration *service.Registration, login handler.LoginService, authenticate gin.HandlerFunc, agents handler.AgentDirectory, tickets handler.Tickets, limiter handler.LoginLimiter) *gin.Engine {
+func New(logger *slog.Logger, db handler.Pinger, registration *service.Registration, login handler.LoginService, authenticate gin.HandlerFunc, agents handler.AgentDirectory, tickets handler.Tickets, limiter handler.LoginLimiter, lifecycle ...gin.HandlerFunc) *gin.Engine {
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
 	r.RemoteIPHeaders = []string{"X-Forwarded-For"}
@@ -27,6 +27,8 @@ func New(logger *slog.Logger, db handler.Pinger, registration *service.Registrat
 			"request_id": c.GetString("request_id"),
 		})
 	}))
+	r.Use(lifecycle...)
+	r.Use(middleware.RequestLimits)
 	r.GET("/healthz", handler.Healthz)
 	r.GET("/readyz", handler.Readyz(db))
 	r.POST("/api/v1/auth/register", handler.RegisterUser(registration))

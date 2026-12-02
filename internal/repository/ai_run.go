@@ -22,6 +22,8 @@ func (r *Tickets) InsertRun(ctx context.Context, run *model.AIRun) error {
 }
 
 func (r *Tickets) FinishRun(ctx context.Context, id uint64, result json.RawMessage, category string) error {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	fields := map[string]any{"finished_at": gorm.Expr("UTC_TIMESTAMP(6)")}
 	if category == "" {
 		fields["status"], fields["result"] = "succeeded", string(result)

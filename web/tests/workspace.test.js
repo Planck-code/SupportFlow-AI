@@ -114,6 +114,17 @@ test('三角色通过浏览器处理工单与 AI 建议', { timeout: 240000 }, a
   await reply(a,path,'您好，我来协助核实这张账单。',first.id)
   const runs=path+'/ai-runs'
   const analyze=()=>act(a,'POST',runs,201,()=>tid(a,'generate-ai').click())
+  // Simulate the two safe API codes at the same HTTP status and route.
+  const runURL='**/api/v1'+runs
+  for (const [code,message] of [
+    ['database_timeout','数据库操作超时，请刷新并核对当前状态。'],
+    ['ai_timeout','模型响应超时，仍可继续人工回复。'],
+  ]) {
+    await a.route(runURL,route=>route.fulfill({status:504,json:{code,message:'timeout',request_id:'fixture'}}))
+    await tid(a,'generate-ai').click()
+    await a.getByText(message,{exact:true}).waitFor()
+    await a.unroute(runURL)
+  }
   const old=await analyze()
   assert.equal(old.is_stale,false);assert.equal(old.model,process.env.E2E_MODEL || 'local-demo')
   await tid(a,'copy-ai').click()

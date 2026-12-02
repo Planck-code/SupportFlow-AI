@@ -35,7 +35,7 @@ func ticketError(c *gin.Context, err error) {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		writeError(c, 404, "not_found", "ticket not found")
 	default:
-		writeError(c, 500, "internal_error", "internal server error")
+		middleware.DatabaseError(c, err)
 	}
 }
 

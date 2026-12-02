@@ -13,7 +13,8 @@ const messages = {
   500: '服务处理失败，请稍后重试。',
   502: '模型服务调用失败，仍可继续人工回复。',
   503: '服务暂不可用，请稍后重试。',
-  504: '模型响应超时，仍可继续人工回复。',
+  413: '请求内容过大。',
+  504: '请求超时，请刷新并核对当前状态。',
 }
 
 api.interceptors.request.use(config => {
@@ -27,6 +28,10 @@ api.interceptors.response.use(response => response, error => {
   const status = error.response?.status
   const login = error.config?.url === '/auth/login'
   let message = messages[status] || (error.code === 'ECONNABORTED' ? '请求超时，请刷新后重试。' : '无法连接服务，请检查网络。')
+  const code = error.response?.data?.code
+  const generating = error.config?.method === 'post' && /^\/tickets\/\d+\/ai-runs$/.test(error.config?.url || '')
+  if (code === 'database_timeout') message = '数据库操作超时，请刷新并核对当前状态。'
+  if (generating && code === 'ai_timeout') message = '模型响应超时，仍可继续人工回复。'
   if (login && (status === 429 || status === 503)) {
     const wait = Number(error.response.headers['retry-after'])
     error.loginMessage = status === 503 ? '登录服务暂不可用，请稍后再试。'

@@ -42,24 +42,26 @@ func (e *UpstreamError) Error() string {
 
 const maxResponseBytes = 1 << 20
 
-type httpClient struct {
+type HTTPClient struct {
 	http                 *http.Client
 	endpoint, key, model string
 	timeout              time.Duration
 }
 
-func NewClient(cfg config.AI) (Client, error) {
+func NewClient(cfg config.AI) (*HTTPClient, error) {
 	endpoint, err := cfg.Endpoint()
 	if err != nil {
 		return nil, err
 	}
-	return &httpClient{
-		http:     &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	return &HTTPClient{
+		http:     &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		endpoint: endpoint, key: cfg.APIKey, model: cfg.Model, timeout: cfg.Timeout,
 	}, nil
 }
 
-func (c *httpClient) Complete(ctx context.Context, messages []Message) (string, error) {
+func (c *HTTPClient) CloseIdleConnections() { c.http.CloseIdleConnections() }
+
+func (c *HTTPClient) Complete(ctx context.Context, messages []Message) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {

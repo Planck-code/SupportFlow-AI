@@ -60,7 +60,7 @@ async function generate() {
   run.value = null
   notice.value = ''
   try {
-    const { data } = await api.post(endpoint.value, {}, { timeout: 0 })
+    const { data } = await api.post(endpoint.value, {}, { timeout: 60000 })
     if (request === sequence) display(data)
   } catch (error) {
     if (request !== sequence) return

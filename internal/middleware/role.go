@@ -10,7 +10,7 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, ok := CurrentUser(c)
 		if !ok {
-			authenticationError(c, 401)
+			authenticationError(c)
 			return
 		}
 		if !slices.Contains(roles, user.Role) {

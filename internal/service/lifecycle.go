@@ -64,7 +64,7 @@ func (s *TicketService) ApplyAction(ctx context.Context, actor, id uint64, actio
 		return dto.TicketDetail{}, ErrInvalidInput
 	}
 	var result dto.TicketDetail
-	err := s.repo.Transaction(ctx, func(tx *repository.Tickets) error {
+	err := s.repo.Transaction(ctx, func(ctx context.Context, tx *repository.Tickets) error {
 		ticket, err := tx.Lock(ctx, id)
 		if err != nil {
 			return err

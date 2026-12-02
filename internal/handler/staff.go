@@ -64,7 +64,7 @@ func CreateStaff(reg *service.Registration, logger *slog.Logger) gin.HandlerFunc
 		case errors.Is(err, service.ErrEmailExists):
 			writeError(c, 409, "email_exists", "email already registered")
 		case err != nil:
-			writeError(c, 500, "internal_error", "internal server error")
+			middleware.DatabaseError(c, err)
 		default:
 			logger.InfoContext(c.Request.Context(), "staff account created", "request_id", c.GetString("request_id"), "actor_id", actor.ID, "new_user_id", user.ID, "role", user.Role)
 			c.JSON(http.StatusCreated, dto.NewUserResponse(user))

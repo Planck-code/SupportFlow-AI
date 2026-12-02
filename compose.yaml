@@ -61,12 +61,19 @@ services:
       start_period: 30s
 
   api:
+    stop_grace_period: 60s
     build:
       context: .
       target: api
     environment:
       <<: *app-db
       PORT: "8080"
+      HTTP_READ_HEADER_TIMEOUT: ${HTTP_READ_HEADER_TIMEOUT:-5s}
+      HTTP_READ_TIMEOUT: ${HTTP_READ_TIMEOUT:-10s}
+      HTTP_WRITE_TIMEOUT: ${HTTP_WRITE_TIMEOUT:-40s}
+      HTTP_IDLE_TIMEOUT: ${HTTP_IDLE_TIMEOUT:-60s}
+      SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-45s}
+      DB_QUERY_TIMEOUT: ${DB_QUERY_TIMEOUT:-2s}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}

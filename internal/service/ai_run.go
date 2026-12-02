@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/Planck-code/SupportFlow-AI/internal/ai"
 	"github.com/Planck-code/SupportFlow-AI/internal/config"
@@ -34,7 +33,7 @@ func (s *AIRuns) Get(ctx context.Context, actor, ticketID, runID uint64) (dto.AI
 	// VisibleRun's ordinary SELECT establishes the repeatable-read view for
 	// authorization, ticket content and messages, including POST's final read.
 	var run dto.AIRun
-	err := s.repo.Transaction(ctx, func(tx *repository.Tickets) error {
+	err := s.repo.Transaction(ctx, func(ctx context.Context, tx *repository.Tickets) error {
 		visible, err := tx.VisibleRun(ctx, actor, ticketID, runID)
 		if err != nil {
 			return err
@@ -61,7 +60,7 @@ func (s *AIRuns) Get(ctx context.Context, actor, ticketID, runID uint64) (dto.AI
 func (s *AIRuns) Start(ctx context.Context, actor, ticketID uint64) (dto.AIRun, error) {
 	run := model.AIRun{TicketID: ticketID, RequestedBy: actor, Status: "running", Provider: "openai_compatible", Model: s.modelName}
 	var messages []ai.Message
-	err := s.repo.Transaction(ctx, func(tx *repository.Tickets) error {
+	err := s.repo.Transaction(ctx, func(ctx context.Context, tx *repository.Tickets) error {
 		ticket, err := tx.Lock(ctx, ticketID)
 		if err != nil {
 			return err
@@ -96,7 +95,7 @@ func (s *AIRuns) Start(ctx context.Context, actor, ticketID uint64) (dto.AIRun, 
 	result, failure := s.analyze(ctx, messages)
 	// A disconnected caller cannot cancel the terminal write. Bound both it and
 	// the fresh authorization read, including time spent waiting for a connection.
-	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.FinalizeTimeout)
 	defer cancel()
 	if err := s.repo.FinishRun(finishCtx, run.ID, result, string(failure)); err != nil {
 		return dto.AIRun{}, err

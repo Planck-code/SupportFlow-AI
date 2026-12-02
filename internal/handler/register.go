@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Planck-code/SupportFlow-AI/internal/dto"
+	"github.com/Planck-code/SupportFlow-AI/internal/middleware"
 	"github.com/Planck-code/SupportFlow-AI/internal/model"
 	"github.com/Planck-code/SupportFlow-AI/internal/service"
 )
@@ -34,7 +35,7 @@ func RegisterUser(registration Registrar) gin.HandlerFunc {
 		case errors.Is(err, service.ErrEmailExists):
 			writeError(c, 409, "email_exists", "email already registered")
 		case err != nil:
-			writeError(c, 500, "internal_error", "internal server error")
+			middleware.DatabaseError(c, err)
 		default:
 			c.JSON(http.StatusCreated, dto.NewUserResponse(user))
 		}
@@ -42,5 +43,6 @@ func RegisterUser(registration Registrar) gin.HandlerFunc {
 }
 
 func writeError(c *gin.Context, status int, code, message string) {
+	c.Set("failure_code", code)
 	c.JSON(status, gin.H{"code": code, "message": message, "request_id": c.GetString("request_id")})
 }

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -69,6 +70,7 @@ func TestLifecycleLiveMySQL(t *testing.T) {
 		name string
 		run  func(lifecycleTest)
 	}{
+		{"database_timeout", testLifecycleTimeout},
 		{"workflow_and_access", testLifecycleWorkflow},
 		{"ordered_races", testLifecycleRaces},
 		{"rollback", testLifecycleRollback},
@@ -90,6 +92,34 @@ func TestLifecycleLiveMySQL(t *testing.T) {
 			t.Fatal("sensitive data in API log")
 		}
 	}
+}
+
+// Lock the event index range. Resolve updates the ticket, then blocks on its event insert.
+func testLifecycleTimeout(f lifecycleTest) {
+	t := f.t
+	path := f.processing("lock deadline")
+	before, history := f.detail(path), f.history(path)
+	tx := f.db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	var ids []uint64
+	if err := tx.Raw("SELECT id FROM ticket_events FORCE INDEX (idx_events_ticket) WHERE ticket_id=? FOR UPDATE", before["id"]).Scan(&ids).Error; err != nil || len(ids) == 0 {
+		t.Fatal("cannot lock fixture row")
+	}
+	start := time.Now()
+	res := f.post(path+"/resolve", "a", 504)
+	if res["code"] != "database_timeout" || time.Since(start) > 4*time.Second {
+		t.Fatal("unexpected lock timeout")
+	}
+	if err := tx.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, f.detail(path)) || !reflect.DeepEqual(history, f.history(path)) {
+		t.Fatal("timed-out transition changed ticket or events")
+	}
+	f.post(path+"/resolve", "a", 200)
 }
 
 func seedTicketActors(t *testing.T, db *gorm.DB, base string) (map[string]uint64, map[string]string, string) {

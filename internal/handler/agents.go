@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/Planck-code/SupportFlow-AI/internal/dto"
+	"github.com/Planck-code/SupportFlow-AI/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -25,7 +26,7 @@ func ListAgents(directory AgentDirectory) gin.HandlerFunc {
 		}
 		items, total, err := directory.ListAgents(c.Request.Context(), (page-1)*size, size)
 		if err != nil {
-			writeError(c, 500, "internal_error", "internal server error")
+			middleware.DatabaseError(c, err)
 			return
 		}
 		c.JSON(200, gin.H{"items": items, "total": total, "page": page, "page_size": size})

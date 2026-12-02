@@ -38,7 +38,7 @@ func (s *TicketService) Reply(ctx context.Context, user dto.UserResponse, id uin
 		return dto.Message{}, ErrInvalidInput
 	}
 	msg := model.TicketMessage{TicketID: id, AuthorID: user.ID, Content: content}
-	err := s.repo.Transaction(ctx, func(tx *repository.Tickets) error {
+	err := s.repo.Transaction(ctx, func(ctx context.Context, tx *repository.Tickets) error {
 		ticket, err := tx.Lock(ctx, id)
 		if err != nil {
 			return err
@@ -75,7 +75,7 @@ func (s *TicketService) Messages(ctx context.Context, user dto.UserResponse, id 
 	var items []dto.Message
 	var total int64
 	// Check visibility, count and fetch the page from the same read view.
-	err = s.repo.Transaction(ctx, func(tx *repository.Tickets) error {
+	err = s.repo.Transaction(ctx, func(ctx context.Context, tx *repository.Tickets) error {
 		var err error
 		items, total, err = tx.Messages(ctx, scope, id, p)
 		return err
