@@ -10,6 +10,33 @@ x-app-db: &app-db
   DB_CONN_MAX_LIFETIME: ${DB_CONN_MAX_LIFETIME:-30m}
 
 services:
+  redis:
+    image: redis:7.4-alpine
+    user: redis
+    working_dir: /data
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    # Write only the password digest to a private, ephemeral ACL file.
+    command:
+      - sh
+      - -ec
+      - |
+        test -n "$${REDIS_PASSWORD}" || { echo "Set REDIS_PASSWORD" >&2; exit 1; }
+        umask 077
+        mkdir -p /data/login-acl
+        digest=$$(printf %s "$${REDIS_PASSWORD}" | sha256sum | cut -d' ' -f1)
+        printf 'user default on #%s ~supportflow:login:* +@connection +eval +pttl +get +set +pexpire +incr\n' "$$digest" >/data/login-acl/default.acl.new
+        mv /data/login-acl/default.acl.new /data/login-acl/default.acl
+        unset REDIS_PASSWORD
+        exec redis-server --aclfile /data/login-acl/default.acl --save "" --appendonly no
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -qx PONG"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+
   mysql:
     image: mysql:8.4.13
     environment:
@@ -40,6 +67,14 @@ services:
     environment:
       <<: *app-db
       PORT: "8080"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      LOGIN_IP_LIMIT: ${LOGIN_IP_LIMIT:-30}
+      LOGIN_ACCOUNT_LIMIT: ${LOGIN_ACCOUNT_LIMIT:-5}
+      LOGIN_LIMIT_WINDOW: ${LOGIN_LIMIT_WINDOW:-60s}
+      LOGIN_LIMIT_NAMESPACE: ${LOGIN_LIMIT_NAMESPACE:-default}
+      TRUSTED_PROXIES: ${WEB_PROXY_IP:-172.30.71.2}
       JWT_SECRET: ${JWT_SECRET:-}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_API_KEY: ${AI_API_KEY:-}
@@ -50,6 +85,11 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"
+
+    networks:
+      default: {}
+      web_proxy:
+        ipv4_address: ${API_PROXY_IP:-172.30.71.3}
 
   tools:
     profiles: ["tools"]
@@ -63,6 +103,9 @@ services:
 
   web:
     build: ./web
+    networks:
+      web_proxy:
+        ipv4_address: ${WEB_PROXY_IP:-172.30.71.2}
     depends_on:
       api:
         condition: service_healthy
@@ -78,6 +121,12 @@ services:
     depends_on:
       api:
         condition: service_started
+
+networks:
+  web_proxy:
+    ipam:
+      config:
+        - subnet: ${WEB_PROXY_SUBNET:-172.30.71.0/28}
 
 volumes:
   mysql_data:

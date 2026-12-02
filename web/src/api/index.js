@@ -27,6 +27,12 @@ api.interceptors.response.use(response => response, error => {
   const status = error.response?.status
   const login = error.config?.url === '/auth/login'
   let message = messages[status] || (error.code === 'ECONNABORTED' ? '请求超时，请刷新后重试。' : '无法连接服务，请检查网络。')
+  if (login && (status === 429 || status === 503)) {
+    const wait = Number(error.response.headers['retry-after'])
+    error.loginMessage = status === 503 ? '登录服务暂不可用，请稍后再试。'
+      : Number.isSafeInteger(wait) && wait > 0 ? `登录尝试过于频繁，请在 ${wait} 秒后再试。` : '登录尝试过于频繁，请稍后再试。'
+    message = error.loginMessage
+  }
   if (status === 401 && login) message = '邮箱或密码错误。'
   if (status === 401 && !login && error.config?.headers?.Authorization === 'Bearer ' + sessionStorage.getItem(tokenKey)) {
     sessionStorage.removeItem(tokenKey)

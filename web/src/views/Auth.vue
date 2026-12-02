@@ -30,7 +30,7 @@ async function submit() {
     } else {
       await session.login(email.value,password.value); await router.replace('/tickets')
     }
-  } catch { /* The API interceptor reports the error. */ } finally { busy.value=false }
+  } catch (error) { invalid.value = error.loginMessage || '' } finally { busy.value=false }
 }
 </script>
 <template>

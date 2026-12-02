@@ -35,6 +35,7 @@ func startTestAPI(t *testing.T, schema string, extraEnv ...string) (baseURL, log
 	cmd.Env = append(os.Environ(), "DB_NAME="+schema, "PORT="+port, "JWT_SECRET="+rand.Text()+rand.Text())
 	// Test processes can contact only providers explicitly supplied by the fixture.
 	cmd.Env = append(cmd.Env, "AI_BASE_URL=", "AI_API_KEY=", "AI_MODEL=", "AI_TIMEOUT=20s")
+	cmd.Env = append(cmd.Env, "LOGIN_LIMIT_NAMESPACE=test-"+rand.Text(), "LOGIN_IP_LIMIT=10000", "LOGIN_ACCOUNT_LIMIT=10000", "LOGIN_LIMIT_WINDOW=60s", "TRUSTED_PROXIES=")
 	cmd.Env = append(cmd.Env, extraEnv...)
 	logFile, err := os.CreateTemp(t.TempDir(), "api-*.log")
 	if err != nil {

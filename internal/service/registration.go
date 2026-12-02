@@ -40,7 +40,7 @@ func (s *Registration) CreateStaff(ctx context.Context, email, password, display
 }
 
 func (s *Registration) create(ctx context.Context, email, password, displayName, role string) (model.User, error) {
-	email, err := normalizeEmail(email)
+	email, err := NormalizeEmail(email)
 	if err != nil {
 		return model.User{}, err
 	}
@@ -66,7 +66,7 @@ func (s *Registration) create(ctx context.Context, email, password, displayName,
 	return user, nil
 }
 
-func normalizeEmail(email string) (string, error) {
+func NormalizeEmail(email string) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	address, err := mail.ParseAddress(email)
 	if err != nil || len(email) > 254 || address.Address != email || address.Name != "" {

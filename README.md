@@ -13,6 +13,36 @@ flowchart LR
 
 Go Module 要求 Go 1.27.0，API 采用 Gin、GORM、bcrypt、HS256 JWT 和 slog。数据库结构通过 golang-migrate 编号 SQL 管理。转派、回复和状态变更使用同一工单行锁，业务写入与操作事件在同一事务提交。设计细节和历次实测见 [架构](docs/ARCHITECTURE.md)、[路线与验收](docs/ROADMAP.md)、[需求](docs/PRD.md) 和 [M1～M9 开发笔记与 Postman 示例](docs/MVP-HISTORY.md)。
 
+## B1 登录限流
+
+生成独立随机 `REDIS_PASSWORD` 并配置到隔离环境。宿主机 Go 进程读取 `REDIS_HOST`（默认 127.0.0.1）、`REDIS_PORT`（默认 6379）和同一密码。Compose API 固定连接 `redis:6379`；Redis 仅发布到宿主机回环地址。使用 `docker compose up -d --wait mysql redis` 启动登录所需的依赖。
+
+| 参数 | 默认值 | 用途与有效范围 |
+|---|---|---|
+| LOGIN_IP_LIMIT / LOGIN_ACCOUNT_LIMIT | 30 / 5 | 两个维度各自每窗口允许 1～100000 次 |
+| LOGIN_LIMIT_WINDOW | 60s | 1s～24h，每个标识从首次请求起算 |
+| LOGIN_LIMIT_NAMESPACE | default | 1～64 个英文字母、数字、下划线或连字符；同一部署的 API 副本共用 |
+| TRUSTED_PROXIES | 空 | 宿主机 API 默认只使用连接地址，可指定逗号分隔的受控代理 IP 或 CIDR |
+| WEB_PROXY_SUBNET / WEB_PROXY_IP / API_PROXY_IP | 172.30.71.0/28、.2、.3 | Compose 专用子网及固定地址，并行部署须选择互不重叠的网段和空闲端口 |
+
+登录返回 429 时，页面显示 `Retry-After` 建议等待的秒数。503 表示无法确认限流状态。两种情况均保留已有会话，由用户主动重试。Redis 无持久化，重启会丢失短期额度。
+
+Redis 启动脚本以 redis 用户在 /data/login-acl 中生成 ACL，再以同一用户运行 Redis。账号计数键采用 MySQL 邮箱排序权重的摘要。当前修正版待完整隔离复验，进度见 [开发路线与验收](docs/ROADMAP.md)。
+
+复验需 Windows、PowerShell 7、Go、Node、Docker Desktop 和 Edge。在根目录执行以下命令。脚本创建随机 Compose 项目、独立数据卷、动态回环端口及空测试库，只启动本地模拟模型，退出时回收该项目。可用脚本参数 ProxySubnet、WebIP、ApiIP 选择空闲网段。
+
+```powershell
+go mod tidy
+go test -count=1 ./...
+go vet ./...
+go build -o ./.cache/ ./cmd/api ./cmd/admin ./cmd/migrate
+Push-Location web
+npm ci
+npm run build
+Pop-Location
+pwsh -NoProfile -File ./scripts/test-b1.ps1
+```
+
 ## Vue 工单工作台
 
 普通用户、客服与管理员使用同一登录页。实际浏览器截图：[用户工单](docs/screenshots/user-tickets.png) · [客服对话与 AI 建议](docs/screenshots/agent-analysis.png) · [管理员列表](docs/screenshots/admin-tickets.png)。
@@ -20,7 +50,7 @@ Go Module 要求 Go 1.27.0，API 采用 Gin、GORM、bcrypt、HS256 JWT 和 slog
 **Docker 演示。** 按下节准备独立 Compose 项目、执行迁移并初始化管理员。在演示项目的 `.env.demo` 设置 `WEB_PORT=18081`、`AI_BASE_URL=http://127.0.0.1:19090/v1`、`AI_MODEL=local-demo`，给 `AI_API_KEY` 填入本地随机测试字符串。使用下节的 DemoCompose 函数在根目录执行：
 
 ```powershell
-DemoCompose --profile demo up -d --build --wait api mock-ai web
+DemoCompose --profile demo up -d --build --wait redis api mock-ai web
 ```
 
 打开 `http://127.0.0.1:18081`。Nginx 托管网页并将同源 `/api/` 请求交给 Go。mock 与 API 共享回环网络，预设标题 `A3 synthetic provider outage` 可复现模型故障。Nginx 代理读取超时为 300 秒；若显著调大后端 AI_TIMEOUT，应给代理预留模型与终态保存时间。
@@ -67,7 +97,7 @@ function New-LocalSecret {
 }
 $config = Get-Content .env.example | ForEach-Object {
     switch -Regex ($_) {
-        '^(DB_PASSWORD|MYSQL_ROOT_PASSWORD|JWT_SECRET)=$' { $Matches[1] + '=' + (New-LocalSecret); break }
+        '^(DB_PASSWORD|MYSQL_ROOT_PASSWORD|JWT_SECRET|REDIS_PASSWORD)=$' { $Matches[1] + '=' + (New-LocalSecret); break }
         '^PORT='    { 'PORT=18080'; break }
         '^DB_PORT=' { 'DB_PORT=13316'; break }
         default     { $_ }
@@ -107,7 +137,7 @@ try {
 } finally {
     Remove-Item Env:STAFF_PASSWORD -ErrorAction SilentlyContinue
 }
-DemoCompose up -d --wait api
+DemoCompose up -d --wait redis api
 DemoCompose ps
 (Invoke-WebRequest http://127.0.0.1:18080/healthz -UseBasicParsing).StatusCode
 (Invoke-WebRequest http://127.0.0.1:18080/readyz -UseBasicParsing).StatusCode
@@ -123,7 +153,7 @@ DemoCompose ps
 
 省略 `-AdminCredential` 时脚本会提示输入邮箱并隐藏密码。每次运行创建一个普通用户、两名客服和两张工单，使用唯一邮箱并保留演示记录。第一张工单演示认领、双方回复、解决、重开及关闭，核对 3 条消息与 10 条事件；第二张演示管理员分配、转派，以及原客服无法读取详情、事件和消息。输出只包含验收结果与工单编号。后续工作人员由已登录管理员调用 `POST /api/v1/admin/staff` 创建。
 
-**数据持久化。** `DemoCompose stop` 暂停演示，`DemoCompose up -d --wait api` 可以恢复服务。`DemoCompose down` 移除该项目容器及网络，命名卷保留，重建后仍可登录并查询原工单。保管好与卷配套的 env 文件和管理员凭据。
+**数据持久化。** `DemoCompose stop` 暂停演示，`DemoCompose up -d --wait redis api` 可以恢复服务。`DemoCompose down` 移除该项目容器及网络，命名卷保留，重建后仍可登录并查询原工单。保管好与卷配套的 env 文件和管理员凭据。
 
 ## A1 模型调用组件
 
@@ -209,7 +239,7 @@ Get-Content .env | ForEach-Object {
         [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
     }
 }
-docker compose up -d --wait mysql
+docker compose up -d --wait mysql redis
 go run ./cmd/migrate up
 go run ./cmd/migrate version
 go run ./cmd/api
@@ -242,7 +272,7 @@ go test -tags=integration -count=1 -v ./tests/integration
 |---|---|
 | 宿主机端口绑定失败 | 在所用 env 文件调整 `PORT` 或 `DB_PORT`，重新运行 Compose，客户端同步使用新地址。容器内仍用 8080 和 3306 |
 | 镜像拉取或模块下载失败 | 核对 Docker Desktop 已运行、Linux 引擎与代理可达，分别尝试 `docker pull golang:1.27-alpine`、`docker pull alpine:3.23`、`docker pull mysql:8.4.13`。检查 BuildKit 对 Go 模块代理的连通性，恢复后重试构建 |
-| API 因 JWT_SECRET 退出 | `DemoCompose logs api` 查看配置错误。设置至少 32 字节的随机值，排查当前 shell 中覆盖文件的同名变量，再执行 `DemoCompose up -d --wait api` |
+| API 因 JWT_SECRET 退出 | `DemoCompose logs api` 查看配置错误。设置至少 32 字节的随机值，排查当前 shell 中覆盖文件的同名变量，再执行 `DemoCompose up -d --wait redis api` |
 | 就绪返回 503 | `DemoCompose ps` 与 `DemoCompose logs mysql` 检查 MySQL 健康状态、账号及连接地址。API 存活时 `/healthz` 仍返回 200 |
 | readyz 为 200，但注册或查询返回 500 | readyz 只 Ping 数据库。运行 `DemoCompose run --rm tools up` 后检查版本 5 和 dirty=false；若 dirty=true，先核对失败迁移和实际结构 |
 | 修改 env 密码后连接失败 | MySQL 初始化变量只在空卷生效。恢复此卷对应的凭据，或通过已有授权账号显式轮换数据库密码并同步应用配置 |

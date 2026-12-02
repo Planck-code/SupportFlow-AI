@@ -13,8 +13,10 @@ import (
 	"github.com/Planck-code/SupportFlow-AI/internal/service"
 )
 
-func New(logger *slog.Logger, db handler.Pinger, registration *service.Registration, login handler.LoginService, authenticate gin.HandlerFunc, agents handler.AgentDirectory, tickets handler.Tickets) *gin.Engine {
+func New(logger *slog.Logger, db handler.Pinger, registration *service.Registration, login handler.LoginService, authenticate gin.HandlerFunc, agents handler.AgentDirectory, tickets handler.Tickets, limiter handler.LoginLimiter) *gin.Engine {
 	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
+	r.RemoteIPHeaders = []string{"X-Forwarded-For"}
 	r.Use(middleware.RequestLog(logger))
 	// Gin's default recovery dumps request headers. Keep panic logs metadata-only.
 	r.Use(gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, _ any) {
@@ -28,7 +30,7 @@ func New(logger *slog.Logger, db handler.Pinger, registration *service.Registrat
 	r.GET("/healthz", handler.Healthz)
 	r.GET("/readyz", handler.Readyz(db))
 	r.POST("/api/v1/auth/register", handler.RegisterUser(registration))
-	r.POST("/api/v1/auth/login", handler.LoginUser(login))
+	r.POST("/api/v1/auth/login", handler.LoginUser(login, limiter))
 	r.GET("/api/v1/users/me", authenticate, handler.Me)
 	admin := r.Group("/api/v1/admin", authenticate, middleware.RequireRole(model.RoleAdmin))
 	admin.GET("/agents", handler.ListAgents(agents))

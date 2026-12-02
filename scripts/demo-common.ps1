@@ -25,6 +25,8 @@ function Invoke-Api($Method, $Path, $Expected, $Token, $Body) {
         try { $response = $client.SendAsync($request).GetAwaiter().GetResult() }
         catch { throw "Network request failed: $Method $Path" }
         $status = [int]$response.StatusCode
+        if ($Path -eq '/auth/login' -and $status -eq 429) { throw "Login rate limited. Retry-After: $($response.Headers.RetryAfter)" }
+        if ($Path -eq '/auth/login' -and $status -eq 503) { throw 'Login unavailable. Check the demo Redis service.' }
         if ($status -ne $Expected) { throw "$Method $Path returned HTTP $status (expected $Expected)." }
         $bodyText = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
         try { $result = ConvertFrom-Json -InputObject $bodyText }

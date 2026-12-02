@@ -16,6 +16,7 @@ import (
 	"github.com/Planck-code/SupportFlow-AI/internal/database"
 	"github.com/Planck-code/SupportFlow-AI/internal/handler"
 	"github.com/Planck-code/SupportFlow-AI/internal/middleware"
+	"github.com/Planck-code/SupportFlow-AI/internal/ratelimit"
 	"github.com/Planck-code/SupportFlow-AI/internal/repository"
 	"github.com/Planck-code/SupportFlow-AI/internal/router"
 	"github.com/Planck-code/SupportFlow-AI/internal/service"
@@ -79,9 +80,21 @@ func main() {
 		logger.Info("AI analysis unavailable")
 	}
 	tickets := handler.Tickets{Service: service.NewTicketService(ticketRepo), AI: service.NewAIRuns(ticketRepo, aiClient, aiCfg.Model)}
+	redisCfg, err := config.LoadRedis()
+	if err != nil {
+		logger.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
+	limiter := ratelimit.New(redisCfg, pool)
+	defer limiter.Close()
+	routes := router.New(logger, pool, registration, login, middleware.Authenticate(tokens, users), users, tickets, limiter)
+	if err := routes.SetTrustedProxies(redisCfg.TrustedProxies); err != nil {
+		logger.Error("invalid trusted proxies")
+		os.Exit(1)
+	}
 	server := &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.Port),
-		Handler:           router.New(logger, pool, registration, login, middleware.Authenticate(tokens, users), users, tickets),
+		Handler:           routes,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	logger.Info("starting HTTP server", "addr", server.Addr)

@@ -9,6 +9,7 @@
 !internal/
 !internal/**/
 !internal/**/*.go
+!internal/ratelimit/window.lua
 **/*_test.go
 !migrations/
 !migrations/*.sql

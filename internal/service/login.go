@@ -34,7 +34,7 @@ func NewLogin(users userByEmail, tokens *auth.JWT) (*Login, error) {
 }
 
 func (s *Login) Login(ctx context.Context, email, password string) (string, error) {
-	email, err := normalizeEmail(email)
+	email, err := NormalizeEmail(email)
 	if err != nil {
 		return "", err
 	}
