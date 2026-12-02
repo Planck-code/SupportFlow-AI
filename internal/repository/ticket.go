@@ -98,7 +98,7 @@ func pageRows[T any](q *gorm.DB, columns, order string, p dto.Page) ([]T, int64,
 	return items, total, err
 }
 
-func (r *Tickets) List(ctx context.Context, s TicketScope, f dto.TicketFilter, p dto.Page) ([]dto.TicketSummary, int64, error) {
+func (r *Tickets) filtered(ctx context.Context, s TicketScope, f dto.TicketFilter) *gorm.DB {
 	q := r.visible(ctx, s)
 	if f.Category != "" {
 		q = q.Where("category = ?", f.Category)
@@ -112,6 +112,34 @@ func (r *Tickets) List(ctx context.Context, s TicketScope, f dto.TicketFilter, p
 	if f.Unassigned {
 		q = q.Where("assignee_id IS NULL")
 	}
+	return q
+}
+
+func (r *Tickets) Stats(ctx context.Context, f dto.TicketFilter) (dto.TicketStats, error) {
+	var rows []struct {
+		Status string
+		N      int64
+	}
+	err := r.filtered(ctx, TicketScope{}, f).Select("status, COUNT(*) AS n").Group("status").Scan(&rows).Error
+	var stats dto.TicketStats
+	for _, row := range rows {
+		switch row.Status {
+		case "open":
+			stats.Open = row.N
+		case "in_progress":
+			stats.InProgress = row.N
+		case "resolved":
+			stats.Resolved = row.N
+		case "closed":
+			stats.Closed = row.N
+		}
+	}
+	stats.Total = stats.Open + stats.InProgress + stats.Resolved + stats.Closed
+	return stats, err
+}
+
+func (r *Tickets) List(ctx context.Context, s TicketScope, f dto.TicketFilter, p dto.Page) ([]dto.TicketSummary, int64, error) {
+	q := r.filtered(ctx, s, f)
 	return pageRows[dto.TicketSummary](q, "id, requester_id, assignee_id, title, category, priority, status, created_at, updated_at", "created_at DESC, id DESC", p)
 }
 

@@ -13,6 +13,12 @@ flowchart LR
 
 Go Module 要求 Go 1.27.0，API 采用 Gin、GORM、bcrypt、HS256 JWT 和 slog。数据库结构通过 golang-migrate 编号 SQL 管理。转派、回复和状态变更使用同一工单行锁，业务写入与操作事件在同一事务提交。设计细节和历次实测见 [架构](docs/ARCHITECTURE.md)、[路线与验收](docs/ROADMAP.md)、[需求](docs/PRD.md) 和 [M1～M9 开发笔记与 Postman 示例](docs/MVP-HISTORY.md)。
 
+## B2 管理员工单统计
+
+管理员访问 `GET /api/v1/admin/ticket-stats` 可一次取得 `total`、`open`、`in_progress`、`resolved`、`closed`。支持 `category` 和 `assignee_id`，或用 `unassigned=true` 筛选未分配工单。卡片保留当前分类和负责人范围，切换状态只刷新列表。空范围显示 0，统计不可用时显示破折号。普通用户与客服沿用各自有权访问的列表。
+
+迁移 000006 增加工单时间排序索引。可从项目根目录执行 `pwsh -NoProfile -File ./scripts/test-b2.ps1 -Benchmark`，在独立 MySQL 容器中复现迁移、HTTP 及浏览器检查和三档数据基准。环境要求、实际执行计划和测量值见 [B2 性能分析](docs/B2-PERFORMANCE.md)。
+
 ## B1 登录限流
 
 生成独立随机 `REDIS_PASSWORD` 并配置到隔离环境。宿主机 Go 进程读取 `REDIS_HOST`（默认 127.0.0.1）、`REDIS_PORT`（默认 6379）和同一密码。Compose API 固定连接 `redis:6379`；Redis 仅发布到宿主机回环地址。使用 `docker compose up -d --wait mysql redis` 启动登录所需的依赖。
@@ -170,7 +176,7 @@ DemoCompose ps
 
 ## A2 工单分析与 Postman 验收
 
-先执行迁移 `up`，用 `version` 确认版本 5、`dirty=false`。在宿主机使用两个 PowerShell 窗口，可以用固定响应复现完整流程。
+先执行迁移 `up`，用 `version` 确认版本 6、`dirty=false`。在宿主机使用两个 PowerShell 窗口，可以用固定响应复现完整流程。
 
 1. 在第一个窗口运行 `go run ./scripts/mock-ai`。它监听本机 `127.0.0.1:19090`，返回固定的分类、摘要和回复建议。
 2. 在第二个窗口按下文「宿主机 Go 开发与测试」导入数据库和 JWT 环境变量，再运行下列命令。此处用宿主机 API，使两个进程共享本机回环地址。
@@ -274,7 +280,7 @@ go test -tags=integration -count=1 -v ./tests/integration
 | 镜像拉取或模块下载失败 | 核对 Docker Desktop 已运行、Linux 引擎与代理可达，分别尝试 `docker pull golang:1.27-alpine`、`docker pull alpine:3.23`、`docker pull mysql:8.4.13`。检查 BuildKit 对 Go 模块代理的连通性，恢复后重试构建 |
 | API 因 JWT_SECRET 退出 | `DemoCompose logs api` 查看配置错误。设置至少 32 字节的随机值，排查当前 shell 中覆盖文件的同名变量，再执行 `DemoCompose up -d --wait redis api` |
 | 就绪返回 503 | `DemoCompose ps` 与 `DemoCompose logs mysql` 检查 MySQL 健康状态、账号及连接地址。API 存活时 `/healthz` 仍返回 200 |
-| readyz 为 200，但注册或查询返回 500 | readyz 只 Ping 数据库。运行 `DemoCompose run --rm tools up` 后检查版本 5 和 dirty=false；若 dirty=true，先核对失败迁移和实际结构 |
+| readyz 为 200，但注册或查询返回 500 | readyz 只 Ping 数据库。运行 `DemoCompose run --rm tools up` 后检查版本 6 和 dirty=false；若 dirty=true，先核对失败迁移和实际结构 |
 | 修改 env 密码后连接失败 | MySQL 初始化变量只在空卷生效。恢复此卷对应的凭据，或通过已有授权账号显式轮换数据库密码并同步应用配置 |
 | 环境与预期不一致 | 核对 `-p`、`-f`、`--env-file`、当前 shell 变量和实际映射端口。校验配置使用 `config --quiet`；完整展开会包含凭据 |
 

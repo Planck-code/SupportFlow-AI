@@ -82,6 +82,15 @@ async function loadCounts(params, scope) {
   const id = ++countRequest
   counts.value = {}
   countScope = scope
+  if (role.value === 'admin') {
+    try {
+      const { data } = await api.get('/admin/ticket-stats', { params })
+      if (id === countRequest) counts.value = data
+    } catch {
+      if (id === countRequest) countScope = ''
+    }
+    return
+  }
   await Promise.all(Object.keys(statuses).map(async (key) => {
     try {
       const { data } = await api.get('/tickets', { params: { ...params, status: key, page_size: 1 } })

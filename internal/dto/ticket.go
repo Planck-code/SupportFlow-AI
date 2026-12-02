@@ -62,3 +62,11 @@ type TicketFilter struct {
 	AssigneeID       uint64
 	Unassigned       bool
 }
+
+type TicketStats struct {
+	Total      int64 `json:"total"`
+	Open       int64 `json:"open"`
+	InProgress int64 `json:"in_progress"`
+	Resolved   int64 `json:"resolved"`
+	Closed     int64 `json:"closed"`
+}

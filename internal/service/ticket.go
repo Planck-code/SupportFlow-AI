@@ -183,20 +183,40 @@ func (s *TicketService) List(ctx context.Context, u dto.UserResponse, f dto.Tick
 	if err != nil {
 		return nil, 0, err
 	}
+	if err := validateTicketFilter(u, f); err != nil {
+		return nil, 0, err
+	}
+	return s.repo.List(ctx, scope, f, p)
+}
+
+func (s *TicketService) Stats(ctx context.Context, u dto.UserResponse, f dto.TicketFilter) (dto.TicketStats, error) {
+	if u.Role != model.RoleAdmin || u.ID == 0 {
+		return dto.TicketStats{}, ErrTicketForbidden
+	}
+	if f.Status != "" {
+		return dto.TicketStats{}, ErrInvalidInput
+	}
+	if err := validateTicketFilter(u, f); err != nil {
+		return dto.TicketStats{}, err
+	}
+	return s.repo.Stats(ctx, f)
+}
+
+func validateTicketFilter(u dto.UserResponse, f dto.TicketFilter) error {
 	if f.AssigneeID != 0 || f.Unassigned {
 		if u.Role != model.RoleAdmin || f.AssigneeID != 0 && f.Unassigned {
-			return nil, 0, ErrInvalidInput
+			return ErrInvalidInput
 		}
 	}
 	switch f.Status {
 	case "", "open", "in_progress", "resolved", "closed":
 	default:
-		return nil, 0, ErrInvalidInput
+		return ErrInvalidInput
 	}
 	if f.Category != "" && !validCategory(f.Category) {
-		return nil, 0, ErrInvalidInput
+		return ErrInvalidInput
 	}
-	return s.repo.List(ctx, scope, f, p)
+	return nil
 }
 
 func (s *TicketService) Queue(ctx context.Context, u dto.UserResponse, category string, p dto.Page) ([]dto.QueueItem, int64, error) {

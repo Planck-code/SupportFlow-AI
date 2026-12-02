@@ -54,7 +54,7 @@ try {
     Compose run --rm tools up
     Compose run --rm tools version
     $version=Compose exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT version, dirty+0 FROM schema_migrations"'
-    if (($version -join ' ') -notmatch '^5\s+0$'){throw 'Unexpected migration version'}
+    if (($version -join ' ') -notmatch '^6\s+0$'){throw 'Unexpected migration version'}
     $env:E2E_ADMIN_EMAIL='admin@example.test'
     $env:E2E_ADMIN_PASSWORD=$env:STAFF_PASSWORD
     Compose run --rm -e STAFF_PASSWORD --entrypoint /app/admin tools -role admin -email $env:E2E_ADMIN_EMAIL -display-name 'B1 Admin'

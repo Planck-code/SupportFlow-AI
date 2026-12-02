@@ -37,7 +37,7 @@ func TestLoginLimitLive(t *testing.T) {
 	if err := m.Up(); err != nil {
 		t.Fatal(err)
 	}
-	assertVersion(t, m, 5)
+	assertVersion(t, m, latestVersion)
 	var equal int
 	if err := db.Raw("SELECT _utf8mb4'café' COLLATE utf8mb4_0900_ai_ci = _utf8mb4'cafe'").Scan(&equal).Error; err != nil || equal != 1 {
 		t.Fatal("unexpected collation")

@@ -33,6 +33,7 @@ func New(logger *slog.Logger, db handler.Pinger, registration *service.Registrat
 	r.POST("/api/v1/auth/login", handler.LoginUser(login, limiter))
 	r.GET("/api/v1/users/me", authenticate, handler.Me)
 	admin := r.Group("/api/v1/admin", authenticate, middleware.RequireRole(model.RoleAdmin))
+	admin.GET("/ticket-stats", tickets.Stats)
 	admin.GET("/agents", handler.ListAgents(agents))
 	admin.POST("/staff", handler.CreateStaff(registration, logger))
 	group := r.Group("/api/v1/tickets", authenticate)

@@ -157,24 +157,51 @@ func (h Tickets) List(c *gin.Context) {
 	if !ok {
 		return
 	}
-	f := dto.TicketFilter{Category: q.Get("category"), Status: q.Get("status")}
-	if q.Has("unassigned") {
-		if q.Get("unassigned") != "true" {
-			ticketError(c, service.ErrInvalidInput)
-			return
-		}
-		f.Unassigned = true
-	}
-	if q.Has("assignee_id") {
-		f.AssigneeID, ok = positiveID(q.Get("assignee_id"))
-		if !ok {
-			ticketError(c, service.ErrInvalidInput)
-			return
-		}
+	f, ok := parseTicketFilter(q)
+	if !ok {
+		ticketError(c, service.ErrInvalidInput)
+		return
 	}
 	u, _ := middleware.CurrentUser(c)
 	items, total, err := h.Service.List(c.Request.Context(), u, f, p)
 	paged(c, p, items, total, err)
+}
+
+func parseTicketFilter(q url.Values) (dto.TicketFilter, bool) {
+	f := dto.TicketFilter{Category: q.Get("category"), Status: q.Get("status")}
+	if q.Has("unassigned") {
+		if q.Get("unassigned") != "true" {
+			return f, false
+		}
+		f.Unassigned = true
+	}
+	if q.Has("assignee_id") {
+		var ok bool
+		f.AssigneeID, ok = positiveID(q.Get("assignee_id"))
+		if !ok {
+			return f, false
+		}
+	}
+	return f, true
+}
+
+func (h Tickets) Stats(c *gin.Context) {
+	_, q, ok := ticketQuery(c, "category", "assignee_id", "unassigned")
+	if !ok {
+		return
+	}
+	f, valid := parseTicketFilter(q)
+	if !valid || q.Has("page") || q.Has("page_size") {
+		ticketError(c, service.ErrInvalidInput)
+		return
+	}
+	u, _ := middleware.CurrentUser(c)
+	stats, err := h.Service.Stats(c.Request.Context(), u, f)
+	if err != nil {
+		ticketError(c, err)
+		return
+	}
+	c.JSON(200, stats)
 }
 
 func (h Tickets) Queue(c *gin.Context) {

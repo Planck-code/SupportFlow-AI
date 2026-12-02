@@ -18,7 +18,7 @@ import (
 	"github.com/Planck-code/SupportFlow-AI/internal/database"
 )
 
-const latestVersion = 5
+const latestVersion = 6
 
 // Each test owns an initially empty dedicated schema. Never run these tests in parallel.
 func testDatabase(t *testing.T) (*gorm.DB, *migrate.Migrate) {
@@ -145,8 +145,22 @@ func TestDatabaseAndMigrations(t *testing.T) {
 	if !db.Migrator().HasTable("ai_runs") || !db.Migrator().HasIndex("ai_runs", "idx_ai_runs_ticket") {
 		t.Fatal("missing AI schema")
 	}
+	if err := runner.Steps(1); err != nil {
+		t.Fatal(err)
+	}
+	assertVersion(t, runner, 6)
+	if !db.Migrator().HasIndex("tickets", "idx_ticket_created") {
+		t.Fatal("missing created_at index")
+	}
 	if err := runner.Up(); !errors.Is(err, migrate.ErrNoChange) {
-		t.Fatal("expected no change at version 5")
+		t.Fatal("expected no change at latest version")
+	}
+	if err := runner.Steps(-1); err != nil {
+		t.Fatal(err)
+	}
+	assertVersion(t, runner, 5)
+	if db.Migrator().HasIndex("tickets", "idx_ticket_created") {
+		t.Fatal("index rollback failed")
 	}
 	if err := runner.Steps(-1); err != nil {
 		t.Fatal(err)

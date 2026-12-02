@@ -137,7 +137,11 @@ web/                   # Vue 3、Element Plus、Router、Pinia 与 Axios
 - `tickets(status, assignee_id, created_at, id)`：未分配队列。
 - `ticket_messages(ticket_id, id)`、`ticket_events(ticket_id, id)`：有序分页。
 
-索引是初始方案，不宣称覆盖所有筛选组合。第三阶段用实际 SQL 与 `EXPLAIN` 验证是否需要调整。
+版本 6 新增 `idx_ticket_created(created_at,id)`，服务无负责人约束的时间倒序首页。`id DESC` 在同一时间戳内稳定排序。保留已有三个索引，用户归属、客服归属、队列的可见条件和列表投影保持原语义。
+
+管理员统计复用 JWT 身份和管理员路由组。Handler 校验参数，Service 校验角色、分类与筛选冲突，Repository 与列表共享 WHERE 构造，执行一条 `SELECT status, COUNT(*) AS n FROM tickets … GROUP BY status`。聚合只访问工单表，DTO 对缺失状态补零并求和。页面按角色、分类、负责人、刷新序号标记请求范围，只应用当前范围的结果。
+
+不同规模的执行计划、回表和深分页成本见 [B2 性能分析](B2-PERFORMANCE.md)。
 
 ### 4.3 迁移策略
 
