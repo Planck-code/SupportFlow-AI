@@ -1,0 +1,80 @@
+name: Go CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go checks and builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [[ -n "$unformatted" ]]; then
+            echo "Run gofmt -w on these files:"
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Ordinary tests with coverage
+        run: go test -count=1 -coverprofile=coverage.out ./...
+
+      - name: Report ordinary test coverage
+        run: |
+          go tool cover -func=coverage.out > functions.txt
+          total=$(tail -n 1 functions.txt)
+          echo "$total"
+          {
+            echo '### Go 普通测试覆盖率'
+            echo
+            echo "普通测试进程的语句覆盖率为 ${total##*[[:space:]]}。"
+            echo '未启用 integration 标签，未采集独立 API 进程的覆盖率。竞态检查和构建不计入此报告。'
+          } > coverage.md
+          cat coverage.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-coverage
+          path: |
+            coverage.out
+            functions.txt
+            coverage.md
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Race detector
+        run: go test -race -count=1 ./...
+
+      - name: Build api
+        run: go build -trimpath -o bin/api ./cmd/api
+
+      - name: Build admin
+        run: go build -trimpath -o bin/admin ./cmd/admin
+
+      - name: Build migrate
+        run: go build -trimpath -o bin/migrate ./cmd/migrate
