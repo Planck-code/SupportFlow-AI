@@ -2,7 +2,7 @@
 
 SupportFlow AI 是一个 Go 单体客服工单系统。用户提交问题，客服认领、回复和解决，管理员负责分配与转派。AI 提供分类、摘要和回复草稿，由客服核对后发送。即使模型不可用，客服也能继续处理工单。
 
-**当前进度**　MVP、AI 辅助与 Vue 工作台已验收。B1 登录限流、B2 管理员统计、B3 优雅停机已有隔离验证记录。数据库迁移到 `000006`。[B4.1 本地验收](docs/ROADMAP.md#b41-本地验收记录) 已在两次干净检出中各通过两轮。[B4.2 Go CI](#go-ci-与覆盖率) 已通过远端验收。[B4.3 迁移回归](#迁移回归) 已在正式 v6 和临时 v7 上验证。[B4.4 数据库回归](#mysql-与-redis-回归) 已接入 CI。
+**当前进度**　MVP、AI 辅助与 Vue 工作台已验收。B1 登录限流、B2 管理员统计、B3 优雅停机已有隔离验证记录。数据库迁移到 `000006`。[B4.1 本地验收](docs/ROADMAP.md#b41-本地验收记录) 已在两次干净检出中各通过两轮。[B4.2 Go CI](#go-ci-与覆盖率) 已通过远端验收。[B4.3 迁移回归](#迁移回归) 已在正式 v6 和临时 v7 上验证。[B4.4 数据库回归](#mysql-与-redis-回归) 和 [B4.5 前端构建与浏览器回归](#前端构建与浏览器回归) 已接入 CI。
 
 [快速启动](#从空环境启动-docker-演示) · [三角色操作](#三角色演示) · [验证命令](#验证命令) · [接口索引](#api-与-postman) · [常见问题](#常见问题) · [开发路线与实测](docs/ROADMAP.md)
 
@@ -29,7 +29,8 @@ flowchart LR
 | 本地 Go 开发、单元测试和 vet | Go 1.27.0 或兼容版本。竞态检测还需支持的工具链。运行 API 和真实集成测试需 MySQL 和 Redis |
 | 本地前端开发和构建 | Node.js 24、npm。Vite 联调需要可访问的 API |
 | 独立 MySQL 与 Redis 集成回归 | Go、PowerShell 7.3+、Docker Linux 容器及支持 `up --wait --wait-timeout` 的 Compose |
-| 自动浏览器和集成回归 | Windows、PowerShell 7.3+、Docker Desktop、Go、Node.js、npm 和已安装的 Edge。也可设 `$env:E2E_BROWSER='chrome'` 使用 Chrome |
+| B4.5 浏览器回归 | 在独立数据库回归环境上增加 Node.js 24、npm 和浏览器。本地默认 Edge，CI 使用 Chromium |
+| B1 浏览器和集成回归 | Windows、PowerShell 7.3+、Docker Desktop、Go、Node.js、npm 和已安装的 Edge。也可设 `$env:E2E_BROWSER='chrome'` 使用 Chrome |
 
 ## 从空环境启动 Docker 演示
 
@@ -178,6 +179,7 @@ if ($LASTEXITCODE) { throw 'B1 failed' }
 | --- | --- |
 | Go 基础检查 | `gofmt -l cmd internal tests scripts` 无文件名输出，`go test -count=1 ./...` 和 `go vet ./...` 成功。需要时另跑 `go test -race -count=1 ./...` |
 | B4.4 数据库与限流回归 | `pwsh -NoProfile -File ./scripts/test-integration.ps1`。两轮均通过并且无残表，详见 [MySQL 与 Redis 回归](#mysql-与-redis-回归) |
+| B4.5 前端构建与浏览器回归 | 在 `web` 安装依赖并构建后运行 `pwsh -NoProfile -File ./scripts/test-integration.ps1 -Browser`，详见 [五项验收](#前端构建与浏览器回归) |
 | B1 浏览器与集成回归 | 上面完整命令应通过 Redis 停启、登录 429/503、三角色用例和两个带标签的 Go 测试包。默认使用 Edge，Chrome 用户先设置 `$env:E2E_BROWSER='chrome'` |
 | B2 统计与迁移 | `pwsh -NoProfile -File ./scripts/test-b2.ps1`。独立运行统计卡片浏览器用例。附加 `-Benchmark` 才执行三档 SQL 基准 |
 | B3 停机专项 | `pwsh -NoProfile -File ./scripts/test-b1.ps1 -B3`。分别验证正常排空与强制取消。此分支提前返回，需另外运行普通 B1 流程 |
@@ -221,6 +223,26 @@ pwsh -NoProfile -File ./scripts/test-integration.ps1
 依赖健康后，在同一空库连续运行两轮 `go test -tags=integration -count=1 -p 1 -parallel 1 -v ./tests/integration ./internal/ratelimit`。测试包和测试用例串行执行，认领等用例内部仍会发起并发请求。每轮须通过迁移、并发认领、回复回滚、AI 转派、Unicode 登录限流和 Redis 窗口六项检查。用例缺失、跳过、失败或存在残表都会使作业失败。
 
 在 [Actions](https://github.com/Planck-code/SupportFlow-AI/actions/workflows/go.yml) 的运行摘要查看每轮结果和 `MySQL residual tables = 0`，在作业日志定位具体失败。连接超时时先查看 Docker 和两个容器的健康状态。退出时脚本在 `finally` 中移除本次项目的容器、网络和卷。验收记录见 [B4.4](docs/ROADMAP.md#b44-数据库与限流回归验收记录)。
+
+## 前端构建与浏览器回归
+
+在仓库根目录用 PowerShell 7.3+ 运行。准备 Go、Docker Compose、Node.js 24、npm 和 Edge。使用 Chrome 时先设置 `$env:E2E_BROWSER='chrome'`。
+
+```powershell
+Push-Location web
+try {
+    $npm = if ($IsWindows) { 'npm.cmd' } else { 'npm' }
+    & $npm ci
+    if ($LASTEXITCODE) { throw 'npm ci failed' }
+    & $npm run build
+    if ($LASTEXITCODE) { throw 'npm run build failed' }
+} finally { Pop-Location }
+pwsh -NoProfile -File ./scripts/test-integration.ps1 -Browser
+```
+
+[CI 作业](.github/workflows/go.yml) `Web build and browser checks` 在 Ubuntu 上用锁定的 `playwright-core` 安装 Chromium，设置 `E2E_BROWSER=chromium`。脚本先检查 `web/dist` 和浏览器能否启动。找不到浏览器时会报 `Cannot launch browser`，请检查浏览器是否已安装及 `E2E_BROWSER` 的值。
+
+脚本只为 MySQL 和 Redis 启动独立容器。Go 测试启动临时 API 和本地模拟模型，Vite 预览生产构建并代理 API 请求，无需配置模型密钥。脚本开启 `B2_BROWSER=1`，验证三角色工单流程、登录 429、统计卡片筛选和旧响应覆盖保护，最后停止本次 Redis，验证登录 503。五项结果在 Actions 摘要中单列，缺失或跳过都会失败。验收记录见 [B4.5](docs/ROADMAP.md#b45-前端构建与浏览器验收记录)。
 
 ## Vue 工单工作台
 

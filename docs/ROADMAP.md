@@ -4,7 +4,7 @@
 > 更新日期为 2026-12-26。
 > 产品约束见 [PRD.md](PRD.md)，目录、表与 API 见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-**[B4.1 已验收](#b41-本地验收记录)，[B4.2 Go CI 已验收](#b42-go-ci-验收记录)，[B4.3 迁移回归已验收](#b43-迁移回归验收记录)，[B4.4 数据库回归已验收](#b44-数据库与限流回归验收记录)。** B1 修正版已通过隔离复验，B2、B3 已有专项验收记录。当前迁移基线为 `000006`。先让其他开发者能在干净环境复现结果，再逐步解决重复写入、权限变化、模型故障与发布恢复问题。
+**[B4.1 已验收](#b41-本地验收记录)，[B4.2 Go CI 已验收](#b42-go-ci-验收记录)，[B4.3 迁移回归已验收](#b43-迁移回归验收记录)，[B4.4 数据库回归已验收](#b44-数据库与限流回归验收记录)，[B4.5 浏览器回归已验收](#b45-前端构建与浏览器验收记录)。** B1 修正版已通过隔离复验，B2、B3 已有专项验收记录。当前迁移基线为 `000006`。先让其他开发者能在干净环境复现结果，再逐步解决重复写入、权限变化、模型故障与发布恢复问题。
 
 ## 1. 执行方式与全局约束
 
@@ -31,7 +31,7 @@
 
 ## B4 自动化交付与求职演示
 
-复用 [隔离验收脚本](../scripts/test-b1.ps1) 和 [集成测试](../tests/integration)，让测试失败能阻止错误版本通过检查。保留 Windows 本地入口，GitHub Actions 分别执行 B4.2 的 Go 检查与 B4.4 的数据库集成回归。
+复用 [隔离验收脚本](../scripts/test-b1.ps1) 和 [集成测试](../tests/integration)，让测试失败能阻止错误版本通过检查。保留 Windows 本地入口，GitHub Actions 分别执行 B4.2 的 Go 检查、B4.4 的数据库集成回归和 B4.5 的前端构建与浏览器验收。
 
 - [x] **B4.1 统一验收入口和项目状态**（前置 B1～B3）
   - 技术方案：整理 README 的快速启动、三角色演示和验证命令，核对 PRD、架构说明与本表。列清 Go、Node、Docker、PowerShell、浏览器各自用于哪些任务。
@@ -51,6 +51,11 @@
   - 技术方案：每个作业提供独立 MySQL 库和 Redis 命名空间。等待服务就绪后串行使用同一测试库，运行第 6.2 节的带标签测试。失败也回收本次创建的资源。
   - 验收标准：CI 报告出现迁移、并发认领、回复回滚、AI 转派、Unicode 登录限流和 Redis 窗口用例。缺失依赖时作业明确失败。连续两轮通过且无残留测试表。
   - [验收记录](#b44-数据库与限流回归验收记录) 包含作业日志、六项用例、清理和依赖故障验证。
+
+- [x] **B4.5 自动运行前端构建和浏览器验收**（前置 B4.4）
+  - 技术方案：在 `web` 运行 `npm ci`、`npm run build`，为运行器准备浏览器并处理 `npm.cmd` 的平台差异。用本地模型运行三角色和登录用例，另设 `B2_BROWSER=1` 运行统计卡片用例。
+  - 验收标准：CI 分别显示三角色、登录 429 与 Redis 停机 503、统计卡片筛选和旧响应覆盖保护的结果。缺少浏览器时明确失败，真实模型请求数为 0。
+  - [验收记录](#b45-前端构建与浏览器验收记录) 包含五项浏览器结果、模型计数与失败验证。
 
 ## 2. 第一阶段：可独立运行的 MVP
 
@@ -383,6 +388,28 @@ go test -tags=integration -count=1 -p 1 -parallel 1 -v ./tests/integration ./int
 
 普通测试、格式检查、vet 及带标签的 vet 通过。集成作业不合并普通测试覆盖率，不运行前端构建或浏览器，模型使用测试替身。未调整正式迁移、业务逻辑或 Go 依赖。
 
+### B4.5 前端构建与浏览器验收记录
+
+**2026-12-26**　基线 `c6e052e` 的 CI 只检查 Go 和数据库，统计筛选与乱序响应共用一个用例。`e9dabd4` 新增 [前端作业](../.github/workflows/go.yml)。[Actions 运行](https://github.com/Planck-code/SupportFlow-AI/actions/runs/51961337659) 和 [作业日志](https://github.com/Planck-code/SupportFlow-AI/actions/runs/51961337659/job/160655093128) 可核对各步骤。环境为 Ubuntu 24.04、Go 1.27.0、Node.js 24.22.3、Chromium 159.0.8154.6、MySQL 8.4.13、Redis 7.4，迁移版本为 `000006`。
+
+**复现**　在 `web` 顺序运行 `npm ci`、`npm run build`。CI 用 `node node_modules/playwright-core/cli.js install --with-deps --no-shell chromium` 准备浏览器，设置 `E2E_BROWSER=chromium`。回到根目录执行 `pwsh -NoProfile -File ./scripts/test-integration.ps1 -Browser`。Windows 默认使用 Edge，参见 [本地步骤](../README.md#前端构建与浏览器回归)。
+
+| 场景 | 验收断言 | 本地 Edge | CI Chromium |
+| --- | --- | --- | --- |
+| `workspace` | 用户、客服、管理员协作，模型故障后仍可人工回复 | 通过 | 通过 |
+| `login429` | 同一账号前五次登录失败返回 401，第六次返回 429，提示秒数等于 `Retry-After` | 通过 | 通过 |
+| `login503` | 停止隔离 Redis 后登录返回 503，页面提示服务暂不可用 | 通过 | 通过 |
+| `filters` | 切换状态复用统计，分类变化重新聚合，失败显示占位符 | 通过 | 通过 |
+| `stale` | 先挂起账单统计，技术分类显示后再放行旧响应，已解决仍为 0，已关闭仍为 1 | 通过 | 通过 |
+
+**模型与数据隔离**　[Go 测试](../tests/integration/browser_test.go) 用随机凭据启动 API，三角色场景的本地模型收到 3 次建议请求和 1 次模拟故障请求，拦截非回环请求的代理计数为 0。统计和 Redis 停机测试禁用模型。脚本设置 `B2_BROWSER=1`，逐项核对浏览器结果。启动后、停止 Redis 前及 503 验证后，测试库残表均为 0。
+
+**本地反例**　Windows、PowerShell 7.6.9 的独立检出中，将 `PLAYWRIGHT_BROWSERS_PATH` 指向空目录并选择 `chromium`，预检报 `Cannot launch browser`，退出码为 1，未创建容器。仅在临时副本移除管理员统计的请求序号判断并重新构建，`filters` 通过，`stale` 失败，脚本返回 1。正式构建五项均通过。按项目标签确认失败和成功后都没有遗留容器、网络或卷。两项故障注入仅在本地执行。
+
+**构建提示**　CI 的 `npm ci` 报告 1 项中等严重度依赖告警，并提示检查 esbuild 安装脚本授权。Vite 提示部分压缩后的分块超过 500 kB。安装和构建均成功，本项未变更依赖或调整分包。
+
+**检查范围**　`gofmt`、`go vet ./...`、带 `integration,browser` 标签的 vet、普通测试和竞态检测通过。浏览器通过 Vite 预览生产构建，访问真实 Go API。本项未修改业务代码、依赖锁文件或迁移，未验证应用镜像交付与容器停机。
+
 ## 5. 第一阶段学习顺序
 
 | 顺序 | 知识 | 对应任务与掌握目标 |
@@ -436,6 +463,7 @@ go test -race -count=1 ./...
 | --- | --- |
 | 直接运行集成测试 | 配好上述环境后运行 `go test -tags=integration -count=1 -v ./tests/integration ./internal/ratelimit` |
 | CI 与本地共用的独立数据库回归 | `pwsh -NoProfile -File ./scripts/test-integration.ps1`，只启动 MySQL 和 Redis，串行执行两轮并检查残表 |
+| CI 与本地共用的浏览器回归 | 按 [README](../README.md#前端构建与浏览器回归) 构建前端并准备浏览器，执行 `pwsh -NoProfile -File ./scripts/test-integration.ps1 -Browser` |
 | 隔离 Compose、Redis 停启、三角色浏览器及集成测试 | 按 README 准备前端依赖和浏览器，在根目录运行 `pwsh -NoProfile -File ./scripts/test-b1.ps1` |
 | 统计卡片浏览器与迁移 | `pwsh -NoProfile -File ./scripts/test-b2.ps1`，附加 `-Benchmark` 才运行三档基准 |
 | 停机与在途 AI 请求专项 | `pwsh -NoProfile -File ./scripts/test-b1.ps1 -B3`，该分支提前返回，需与普通流程分别执行 |
