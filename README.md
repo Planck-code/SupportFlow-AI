@@ -2,7 +2,7 @@
 
 SupportFlow AI 是一个 Go 单体客服工单系统。用户提交问题，客服认领、回复和解决，管理员负责分配与转派。AI 提供分类、摘要和回复草稿，由客服核对后发送。即使模型不可用，客服也能继续处理工单。
 
-**当前进度**　MVP、AI 辅助与 Vue 工作台已验收。B1 登录限流、B2 管理员统计、B3 优雅停机已有隔离验证记录。数据库迁移到 `000006`。[B4.1 本地验收](docs/ROADMAP.md#b41-本地验收记录) 已在两次干净检出中各通过两轮，CI 尚未开始。
+**当前进度**　MVP、AI 辅助与 Vue 工作台已验收。B1 登录限流、B2 管理员统计、B3 优雅停机已有隔离验证记录。数据库迁移到 `000006`。[B4.1 本地验收](docs/ROADMAP.md#b41-本地验收记录) 已在两次干净检出中各通过两轮。[B4.2 Go CI](#go-ci-与覆盖率) 已通过远端验收。
 
 [快速启动](#从空环境启动-docker-演示) · [三角色操作](#三角色演示) · [验证命令](#验证命令) · [接口索引](#api-与-postman) · [常见问题](#常见问题) · [开发路线与实测](docs/ROADMAP.md)
 
@@ -182,6 +182,29 @@ if ($LASTEXITCODE) { throw 'B1 failed' }
 | 手动连接独立测试库 | 见 [宿主机 Go 开发与测试](#宿主机-go-开发与测试)。普通 Go 测试不包含真实 MySQL 和 Redis 集成测试 |
 
 若 Windows 上 `gofmt -l` 列出大量未编辑文件，先用 `git ls-files --eol cmd/api/main.go` 比较索引与工作区。`i/lf w/crlf` 表示检出时发生了换行转换。可在按快速启动命令检出的 LF 副本中复核，避免批量改写源文件。
+
+## Go CI 与覆盖率
+
+[Go CI](https://github.com/Planck-code/SupportFlow-AI/actions/workflows/go.yml) 在推送、拉取请求或手动触发时运行。[工作流](.github/workflows/go.yml) 从 `go.mod` 读取 Go 版本，在 Ubuntu 上依次检查格式、vet、普通测试、竞态，再分别构建 `api`、`admin` 和 `migrate`。任一步失败，后面的检查停止。构建只验证能否生成二进制文件，不发布程序。
+
+在干净的 LF 检出中，可以从仓库根目录用 PowerShell 复核。需要 Go、已启用的 CGO 和支持竞态检测的 C 编译器，无需 MySQL、Redis、Node.js 或模型密钥。
+
+```powershell
+$unformatted = gofmt -l .
+if ($LASTEXITCODE -ne 0 -or $unformatted) { $unformatted; throw 'gofmt failed' }
+go vet ./...
+if ($LASTEXITCODE) { throw 'go vet failed' }
+go test -count=1 -coverprofile coverage.out ./...
+if ($LASTEXITCODE) { throw 'go test failed' }
+go tool cover -func coverage.out
+if ($LASTEXITCODE) { throw 'coverage failed' }
+go test -race -count=1 ./...
+if ($LASTEXITCODE) { throw 'race check failed' }
+go build -trimpath -o ./bin/ ./cmd/api ./cmd/admin ./cmd/migrate
+if ($LASTEXITCODE) { throw 'build failed' }
+```
+
+在运行摘要查看普通测试的语句覆盖率，或下载 `go-coverage`（保留 14 天）。`coverage.md` 说明统计范围，`functions.txt` 列出函数覆盖率，`coverage.out` 可用 `go tool cover -html coverage.out` 在对应提交中查看。普通测试只统计测试进程中的执行路径。[集成测试](tests/integration/live_api_test.go) 单独构建并启动 API，本作业没有启用 `integration` 标签，也没有采集该子进程的覆盖率。竞态检测单独执行。
 
 ## Vue 工单工作台
 

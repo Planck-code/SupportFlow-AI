@@ -4,7 +4,7 @@
 > 更新日期为 2026-12-26。
 > 产品约束见 [PRD.md](PRD.md)，目录、表与 API 见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-**[B4.1 已验收](#b41-本地验收记录)，B4.2 未开始。** B1 修正版已通过隔离复验，B2、B3 已有专项验收记录。当前迁移基线为 `000006`。先让其他开发者能在干净环境复现结果，再逐步解决重复写入、权限变化、模型故障与发布恢复问题。
+**[B4.1 已验收](#b41-本地验收记录)，[B4.2 Go CI 已验收](#b42-go-ci-验收记录)。** B1 修正版已通过隔离复验，B2、B3 已有专项验收记录。当前迁移基线为 `000006`。先让其他开发者能在干净环境复现结果，再逐步解决重复写入、权限变化、模型故障与发布恢复问题。
 
 ## 1. 执行方式与全局约束
 
@@ -31,13 +31,16 @@
 
 ## B4 自动化交付与求职演示
 
-复用 [隔离验收脚本](../scripts/test-b1.ps1) 和 [集成测试](../tests/integration)，让测试失败能阻止错误版本通过检查。保留 Windows 本地入口，拟用 GitHub Actions 运行 CI。
+复用 [隔离验收脚本](../scripts/test-b1.ps1) 和 [集成测试](../tests/integration)，让测试失败能阻止错误版本通过检查。保留 Windows 本地入口，GitHub Actions 当前执行 B4.2 的 Go 检查。
 
 - [x] **B4.1 统一验收入口和项目状态**（前置 B1～B3）
   - 技术方案：整理 README 的快速启动、三角色演示和验证命令，核对 PRD、架构说明与本表。列清 Go、Node、Docker、PowerShell、浏览器各自用于哪些任务。
   - 验收标准：从干净检出按说明启动独立环境，完成注册、认领、回复、解决、关闭和模拟 AI 故障后人工回复。记录实际命令并验证清理后可重跑。
   - [验收记录](#b41-本地验收记录) 包含实际命令、数据库核对结果与验证边界。
-- [ ] **B4.2 自动检查 Go 代码和构建产物**（前置 B4.1）
+- [x] **B4.2 自动检查 Go 代码和构建产物**（前置 B4.1）
+  - 技术方案：按 `go.mod` 选择 Go 版本，依次检查格式、vet、普通测试、竞态和 api、admin、migrate 构建。格式检查发现文件名时显式失败。
+  - 验收标准：真实 CI 运行留下各步结果和覆盖率报告。在临时副本验证格式错误或失败测试会使作业失败，修复后通过。报告区分普通测试和独立 API 进程覆盖范围。
+  - [验收记录](#b42-go-ci-验收记录) 包含远端作业、覆盖率报告和临时副本失败验证。
 
 ## 2. 第一阶段：可独立运行的 MVP
 
@@ -287,6 +290,33 @@ $url = 'http://127.0.0.1:18080/api/v1'
 **补充验证**　按 [README 验证命令](../README.md#验证命令) 在另一干净检出中执行 `npm.cmd ci`、`npm.cmd run build`（`web` 目录）和 `pwsh -NoProfile -File ./scripts/test-b1.ps1`（根目录）。构建成功。Edge 登录故障用例 1/1、恢复后登录限流和三角色用例 2/2 通过。脚本执行 `go test -tags=integration -count=1 ./tests/integration ./internal/ratelimit`，两包分别用时 73.220 秒和 1.336 秒。`go test -count=1 ./...` 与 `go vet ./...` 通过。`gofmt -l cmd internal tests scripts` 在 Windows 默认 CRLF 检出列出 97 个文件，同一提交按 LF 检出后输出为空。
 
 **验证边界**　以上表格记录脚本断言和数据库核对结果。浏览器和脚本自动操作客服的普通回复流程，`-SimulateReview` 模拟编辑与确认，不代表真人审核。真实供应商调用 0 次。未重跑竞态、B2 基准或卡片专项、B3 停机专项，未执行 CI。
+
+### B4.2 Go CI 验收记录
+
+**2026-12-26**　基线 `a5e26f5` 没有工作流，单独运行 `gofmt -l` 在发现未格式化文件时仍退出 0。新增 [Go CI](../.github/workflows/go.yml)，从 `go.mod` 读取 Go 1.27.0。数据库迁移基线仍为 `000006`，本任务没有启动数据库或执行迁移。
+
+**临时副本**　在 Windows、PowerShell 7.6.9、Git Bash 和 GCC 13.1.0 下执行 `git -c core.autocrlf=false worktree add --detach .cache/b42-check-a5e26f5 HEAD`。按顺序取工作流的 `run` 命令，以 `bash --noprofile --norc -e -o pipefail` 执行，首个非零退出码即中止后续步骤。临时文件均未提交。
+
+| 场景 | 预期 | 实测 |
+| --- | --- | --- |
+| 临时 `cmd/api/b42_probe.go` 含多余空格 | 格式检查列出文件并阻断后续步骤 | `Check gofmt` 指向该文件，退出 1，未执行 vet |
+| 移除格式错误，临时 `cmd/api/b42_probe_test.go` 中 `TestB42Probe` 调用 `t.Fatal` | 格式与 vet 通过，普通测试失败 | `Ordinary tests with coverage` 退出 1，未执行报告、竞态或构建 |
+| 移除失败测试并从头重跑 | 所有本地步骤通过 | 格式、vet、普通测试、覆盖率报告、竞态和三个构建均通过。三个文件均非空。另按 [README](../README.md#go-ci-与覆盖率) 复核 PowerShell 命令，并单独运行 `go test -count=1 ./...` 通过 |
+
+**远端验证**　提交 `2bfa23a` 推送到 `master` 触发 [GitHub Actions 第 1 次运行](https://github.com/Planck-code/SupportFlow-AI/actions/runs/51939008406)。[Ubuntu 24.04 作业日志](https://github.com/Planck-code/SupportFlow-AI/actions/runs/51939008406/job/160585034901) 中可逐步核查以下命令，全部通过。
+
+```bash
+gofmt -l .  # 工作流另检查输出非空时退出 1
+go vet ./...
+go test -count=1 -coverprofile=coverage.out ./...
+go tool cover -func=coverage.out > functions.txt
+go test -race -count=1 ./...
+go build -trimpath -o bin/api ./cmd/api
+go build -trimpath -o bin/admin ./cmd/admin
+go build -trimpath -o bin/migrate ./cmd/migrate
+```
+
+**报告与边界**　远端普通测试语句覆盖率为 40.5%。摘要和 [go-coverage 报告](https://github.com/Planck-code/SupportFlow-AI/actions/runs/51939008406/artifacts/17908309250) 标明统计范围，报告保留 14 天。`coverage.out` 保存原始数据，`functions.txt` 提供函数明细，`coverage.md` 说明统计口径。未启用 `integration` 标签，未采集独立 API 进程覆盖率。未运行真实数据库、浏览器或模型。失败注入只在临时副本执行，远端运行没有提交故障样本。
 
 ## 5. 第一阶段学习顺序
 

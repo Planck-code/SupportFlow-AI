@@ -1,7 +1,7 @@
 # SupportFlow AI 架构设计
 
 > A3 已通过 DeepSeek 真实调用验收，A4 浏览器联调与 B4.1 本地验收使用模拟供应商。
-> MVP、A1～A4、B1～B3 和 B4.1 已验收。迁移基线为 `000006`，CI 尚未开始。
+> MVP、A1～A4、B1～B3 和 B4.1 已验收。迁移基线为 `000006`。[B4.2 Go CI](../README.md#go-ci-与覆盖率) 覆盖普通测试、竞态检查和三个命令构建。
 > 更新日期为 2026-12-26。
 > 业务规则以 [PRD.md](PRD.md) 为准，开发顺序见 [ROADMAP.md](ROADMAP.md)。
 
