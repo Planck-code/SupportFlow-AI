@@ -1,7 +1,8 @@
 # SupportFlow AI 架构设计
 
-> 状态：A4 已通过本地模拟供应商浏览器联调，A3 真实供应商验收暂缓。
-> 更新日期：2026-12-01。
+> A3 已通过 DeepSeek 真实调用验收，A4 浏览器联调与 B4.1 本地验收使用模拟供应商。
+> MVP、A1～A4、B1～B3 和 B4.1 已验收。迁移基线为 `000006`，CI 尚未开始。
+> 更新日期为 2026-12-26。
 > 业务规则以 [PRD.md](PRD.md) 为准，开发顺序见 [ROADMAP.md](ROADMAP.md)。
 
 ## B1 登录请求的执行路径
@@ -52,14 +53,12 @@ MySQL
 | 密码 | bcrypt | 使用成熟密码哈希方案，不自制加密算法 |
 | JWT | HS256，访问令牌 2 小时 | 单体场景简单，固定校验算法与有效期 |
 | 数据库迁移 | 编号 SQL + 项目内 `cmd/migrate` CLI（官方 golang-migrate 引擎） | 空库可重建，变更可审阅，可验证升级路径 |
-| 运行 | Docker Compose | 先管理 MySQL，MVP 末加入 API 容器 |
-| 测试 | `testing`、`httptest`、真实 MySQL | 区分业务、HTTP 和数据库语义验证 |
+| 运行 | Docker Compose | 编排 MySQL、Redis、API 和 Web，按需启用迁移工具与模型模拟器 |
+| 测试 | `testing`、`httptest`、MySQL、Redis、浏览器 | 分别验证业务规则、HTTP 接口、事务、限流和三角色交互 |
 
 初始化时核验并锁定 Go 与依赖的兼容版本，不使用浮动的镜像 `latest` 标签作为可复现交付方式。
 
-计划依赖及用途：Gin 用于 HTTP；GORM 与 MySQL 驱动用于数据库；`github.com/golang-jwt/jwt/v5` 用于 JWT；`golang.org/x/crypto/bcrypt` 用于密码哈希。迁移 CLI 是开发工具，不要求加入应用运行依赖。Redis 客户端直到 B1 才引入；AI 默认使用标准库 `net/http`。
-
-依赖在对应任务说明用途后添加，不在文档交付时安装。
+API 通过 `go-redis` 执行限流脚本，通过标准库 `net/http` 调用模型。迁移由独立 CLI 执行。`/healthz` 只表示进程存活，`/readyz` 检查 MySQL 连接，均不验证迁移版本、Redis 或模型可用性。启动时需另用 `migrate version` 核对版本和 `dirty` 标记。
 
 ## 3. 目录结构与职责
 
@@ -82,9 +81,12 @@ internal/
   middleware/          # 认证、请求 ID、请求日志
   router/              # 路由注册
   database/            # 数据库连接、连接池
-  auth/                # JWT 与密码哈希
+  auth/                # JWT 签发与解析，密码校验在 service 层
+  ai/                  # 模型 HTTP 客户端与结构化建议校验
+  ratelimit/           # Redis 登录限流
 migrations/            # 编号 SQL up/down 迁移
-tests/integration/     # 真实 MySQL 集成测试
+tests/integration/     # 真实 MySQL、Redis 与 API 集成测试
+scripts/               # 演示脚本、模拟供应商、隔离环境回归
 docs/
   PRD.md
   ARCHITECTURE.md
@@ -145,7 +147,7 @@ web/                   # Vue 3、Element Plus、Router、Pinia 与 Axios
 
 ### 4.3 迁移策略
 
-从 M2 起使用编号迁移。M2 先建立连接和迁移流程，M3 新增用户表，M6 新增工单与事件表，M8 新增消息表，A2 新增 AI 记录表。
+从 M2 起使用编号迁移。M2 先建立连接和迁移流程，M3 新增用户表，M6 新增工单与事件表，M8 新增消息表，A2 新增 AI 记录表，B2 的 `000006` 新增工单时间索引。
 
 迁移显式执行，不在服务启动时运行 `AutoMigrate`。服务的 readiness 检查数据库连接，迁移是否成功由部署步骤单独验证。正常开发通过新增迁移演进，不改写已经应用的迁移文件。down 迁移可能丢数据，只用于明确指定的开发或测试环境，不在运行流程中自动回滚数据库。
 
@@ -327,13 +329,13 @@ M7 的两个动作共用 `Tickets.Transaction`。Service 按主键用 `SELECT ..
 - 工单和消息作为不可信数据传入模型，不接受其改变系统指令、调用工具或自动执行动作。
 - 模型失败不回滚或修改工单，不自动分类、分配或发送回复。
 
-A4 中，`web/src/stores/session.js` 通过 /users/me 恢复当前身份；令牌放在标签页的 sessionStorage。Axios 处理 Bearer 与错误提示，路由按角色展示入口，资源权限仍由 Go 和 MySQL 判定。列表状态卡来自相同可见范围的分页 total。详情加载消息和事件，转派导致的 404 会清空已加载内容。AI 面板只展示本次或指定 ID 的记录，按纯文本渲染，并在发送引用建议前重新 GET 校验。前端复用普通消息接口，模型密钥只配置在 API 服务。
+A4 中，`web/src/stores/session.js` 通过 /users/me 恢复当前身份；令牌放在标签页的 sessionStorage。Axios 处理 Bearer 与错误提示，路由按角色展示入口，资源权限仍由 Go 和 MySQL 判定。普通用户与客服的状态卡取各自列表的分页 `total`。管理员通过 `GET /api/v1/admin/ticket-stats` 获取分类和负责人范围内各状态计数，切换状态只刷新列表。详情加载消息和事件，转派导致的 404 会清空已加载内容。AI 面板只展示本次或指定 ID 的记录，按纯文本渲染，并在发送引用建议前重新 GET 校验。前端复用普通消息接口，模型密钥只配置在 API 服务。
 
 ## 8. 后端增强与验证原则
 
 Redis 首次仅用于登录限流，达到阈值返回 `429`，Redis 不可用时登录返回 `503`，不影响已登录用户的 MySQL 工单流程。代理与来源 IP 的信任配置、限流阈值及原子计数测试在 B1 定义和验证。
 
-M1 起就提供基本请求 ID 和不记录敏感正文的日志；B3 完善优雅停机及全链路超时，不把基础错误处理推迟到最后。
+B3 在请求 ID 和日志脱敏的基础上增加了有界停机、HTTP 和数据库超时。复现命令见 [README](../README.md#验证命令)，本地验证范围见 [B4.1 验收记录](ROADMAP.md#b41-本地验收记录)。
 
 单元测试覆盖状态规则和权限，`httptest` 覆盖 HTTP 绑定、状态码及认证，真实 MySQL 测试覆盖唯一约束、外键、事务回滚和并发认领。SQLite 不替代 MySQL 的事务与锁语义验证。
 
