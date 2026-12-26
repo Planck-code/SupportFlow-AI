@@ -71,11 +71,7 @@ func orderedTicketActions(t *testing.T, db *gorm.DB, firstActor uint64, first, s
 }
 
 func TestMessagesLiveMySQL(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal(err)
-	}
-	assertVersion(t, runner, latestVersion)
+	db := migratedDatabase(t)
 	base, logPath := startTestAPI(t, os.Getenv("TEST_DATABASE_NAME"))
 	base += "/api/v1"
 	call := liveRequests(t, base)

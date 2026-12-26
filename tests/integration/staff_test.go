@@ -27,10 +27,7 @@ import (
 )
 
 func TestStaffDirectoryMySQL(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal("test migrations failed")
-	}
+	db := migratedDatabase(t)
 	binary := filepath.Join(t.TempDir(), "staff-cli.exe")
 	if out, err := exec.Command("go", "build", "-o", binary, "../../cmd/admin").CombinedOutput(); err != nil {
 		t.Fatalf("CLI build: %s", out)

@@ -4,7 +4,7 @@
 > 更新日期为 2026-12-26。
 > 产品约束见 [PRD.md](PRD.md)，目录、表与 API 见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-**[B4.1 已验收](#b41-本地验收记录)，[B4.2 Go CI 已验收](#b42-go-ci-验收记录)。** B1 修正版已通过隔离复验，B2、B3 已有专项验收记录。当前迁移基线为 `000006`。先让其他开发者能在干净环境复现结果，再逐步解决重复写入、权限变化、模型故障与发布恢复问题。
+**[B4.1 已验收](#b41-本地验收记录)，[B4.2 Go CI 已验收](#b42-go-ci-验收记录)，[B4.3 迁移回归已验收](#b43-迁移回归验收记录)。** B1 修正版已通过隔离复验，B2、B3 已有专项验收记录。当前迁移基线为 `000006`。先让其他开发者能在干净环境复现结果，再逐步解决重复写入、权限变化、模型故障与发布恢复问题。
 
 ## 1. 执行方式与全局约束
 
@@ -41,6 +41,11 @@
   - 技术方案：按 `go.mod` 选择 Go 版本，依次检查格式、vet、普通测试、竞态和 api、admin、migrate 构建。格式检查发现文件名时显式失败。
   - 验收标准：真实 CI 运行留下各步结果和覆盖率报告。在临时副本验证格式错误或失败测试会使作业失败，修复后通过。报告区分普通测试和独立 API 进程覆盖范围。
   - [验收记录](#b42-go-ci-验收记录) 包含远端作业、覆盖率报告和临时副本失败验证。
+
+- [x] **B4.3 让迁移测试支持后续新增表**（前置 B4.2）
+  - 技术方案：核对 [迁移测试](../tests/integration/database_test.go) 与 B1 脚本中写死的版本 6，统一最新版本校验，按外键逆序清理自建表。[B2 基准](../tests/integration/b2_bench_test.go) 单独固定 v5 → v6 的历史对照。
+  - 验收标准：空库升级、重复升级、带数据的 v5 → v6、测试库逐步回退及再次升级均通过。用临时测试迁移验证新增一版后最新版本检查仍生效，历史基准仍只比较 v5、v6。
+  - [验收记录](#b43-迁移回归验收记录) 覆盖正式 v6、临时 v7、失败清理和三档历史基准。
 
 ## 2. 第一阶段：可独立运行的 MVP
 
@@ -317,6 +322,35 @@ go build -trimpath -o bin/migrate ./cmd/migrate
 ```
 
 **报告与边界**　远端普通测试语句覆盖率为 40.5%。摘要和 [go-coverage 报告](https://github.com/Planck-code/SupportFlow-AI/actions/runs/51939008406/artifacts/17908309250) 标明统计范围，报告保留 14 天。`coverage.out` 保存原始数据，`functions.txt` 提供函数明细，`coverage.md` 说明统计口径。未启用 `integration` 标签，未采集独立 API 进程覆盖率。未运行真实数据库、浏览器或模型。失败注入只在临时副本执行，远端运行没有提交故障样本。
+
+### B4.3 迁移回归验收记录
+
+**2026-12-26**　Windows、PowerShell 7.6.9、Go 1.27.0、Docker 29.9.2、MySQL 8.4.13。以 `c3ab85f` 为基线，用 `git -c core.autocrlf=false worktree add --detach` 在项目缓存目录建立两份检出，仅带入本任务的脚本与测试改动。使用随机容器名、回环动态端口、随机凭据与独占空库，未接触开发库。
+
+**失败基线与临时迁移**　在其中一份检出的 `migrations/` 下临时增加 `000007_b43_probe.up.sql` 和对应的 `.down.sql`。前者创建通过 `run_id` 外键引用 `ai_runs(id)` 的 `b43_probe` 表，后者删除该表。改动前运行 `TestDatabaseAndMigrations`，旧测试在 v6 误判已到最新版，重复升级断言失败，固定清理清单残留 `b43_probe`、`ai_runs`、`tickets`、`users` 四张表。该临时容器已销毁。
+
+| 验收项 | 预期与实测结果 |
+| --- | --- |
+| 正式 v6 | 在同一独占空库连续跑两轮。逐版升级到 v6，重复 `Up` 返回 `ErrNoChange`。逐步回到 v1 后升级至 v6，完整回退到 `ErrNilVersion` 再次升级至 v6。每步版本匹配且 `dirty=false` |
+| 带数据升级 | v5 写入用户、工单和消息。v6 出现 `idx_ticket_created`，退回 v5 后索引消失。两次联表核对主键、归属、标题、描述、状态和消息内容均通过 |
+| 临时 v7 | 逐版到 v7，重复升级无变化，逐步回到 v1 后两次重建均到 v7。B1 实际读取 v7 且无脏标记。单独复核 B1 判断代码，拒绝 v6、v8、脏 v7 和空结果 |
+| 清理边界 | 在非空库中预置 `b43_guard`，测试拒绝运行且原表保留。临时用例在确认 v7 子表存在后主动失败，清理仍成功。通过 `information_schema.tables` 独立核对回收后表数为 0 |
+| B2 历史对照 | 在含 v7 的副本中对 1000、10000、100000 行分别运行基准。每档只报告干净的 v5 和 v6，查询结果一致，各档结束均为零残表 |
+| 本地 B1 隔离脚本 | 正式 v6、临时 v7 均通过 Redis 停启、浏览器登录故障 1/1、登录限流和三角色 2/2。集成测试包与限流包分别耗时 v6 为 68.474 秒和 1.660 秒，v7 为 81.285 秒和 1.306 秒 |
+
+**复核命令**　单项测试与基准在配置好独立 `DB_*`、`TEST_DATABASE_NAME` 后执行。正式 v6 的专项测试使用 `-count=2`，临时 v7 使用 `-count=1`。B1 在两份检出中分别准备 `web` 依赖后独立运行。
+
+```powershell
+go test -tags=integration -count=2 -v -run '^TestDatabaseAndMigrations$' ./tests/integration
+foreach ($size in 1000,10000,100000) {
+    $env:B2_ROWS = "$size"
+    go test -tags='integration,b2bench' -count=1 -v -timeout 12m -run '^TestB2Benchmark$' ./tests/integration
+    if ($LASTEXITCODE) { throw 'benchmark failed' }
+}
+pwsh -NoProfile -File ./scripts/test-b1.ps1
+```
+
+格式检查、`go vet ./...`、`go vet -tags='integration,b2bench' ./tests/integration`、`go test -count=1 ./...` 与 `go test -race -count=1 ./...` 均通过。正式迁移保持 `000006`，临时迁移及故障样本不提交。B1 使用本地模拟模型。数据库与 Redis 回归仅在本地执行，未更改 CI。
 
 ## 5. 第一阶段学习顺序
 

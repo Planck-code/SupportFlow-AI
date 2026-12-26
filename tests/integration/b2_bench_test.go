@@ -14,14 +14,20 @@ import (
 	"time"
 )
 
-const summaryColumns = "id, requester_id, assignee_id, title, category, priority, status, created_at, updated_at"
+const (
+	// This historical comparison isolates the index added in v6, even after later migrations.
+	b2Baseline     = 5
+	b2Candidate    = 6
+	summaryColumns = "id, requester_id, assignee_id, title, category, priority, status, created_at, updated_at"
+)
 
 // testDatabase grants ownership only after checking the dedicated schema is empty.
 func TestB2Benchmark(t *testing.T) {
 	db, runner := testDatabase(t)
-	if err := runner.Migrate(5); err != nil {
+	if err := runner.Migrate(b2Baseline); err != nil {
 		t.Fatal(err)
 	}
+	assertVersion(t, runner, b2Baseline)
 	pool, err := db.DB()
 	if err != nil {
 		t.Fatal(err)
@@ -96,10 +102,10 @@ func TestB2Benchmark(t *testing.T) {
 	before := make(map[string][][]string)
 	for _, phase := range []string{"baseline", "candidate"} {
 		if phase == "candidate" {
-			if err := runner.Steps(1); err != nil {
+			if err := runner.Migrate(b2Candidate); err != nil {
 				t.Fatal(err)
 			}
-			assertVersion(t, runner, 6)
+			assertVersion(t, runner, b2Candidate)
 		}
 		query("ANALYZE TABLE tickets")
 		t.Log("INDEX", phase, query("SHOW INDEX FROM tickets"))

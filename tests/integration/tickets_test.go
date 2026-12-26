@@ -19,11 +19,7 @@ import (
 )
 
 func TestTicketHTTPMySQL(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal(err)
-	}
-	assertVersion(t, runner, latestVersion)
+	db := migratedDatabase(t)
 	base, _ := startTestAPI(t, os.Getenv("TEST_DATABASE_NAME"))
 	call := liveRequests(t, base+"/api/v1")
 	reg := service.NewRegistration(repository.NewUsers(db))

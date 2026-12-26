@@ -25,11 +25,7 @@ import (
 )
 
 func TestRegistrationMySQL(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal("migration failed")
-	}
-	assertVersion(t, runner, latestVersion)
+	db := migratedDatabase(t)
 	pool, _ := db.DB()
 	users := repository.NewUsers(db)
 	registration := service.NewRegistration(users)

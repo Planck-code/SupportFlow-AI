@@ -48,6 +48,13 @@ $env:WEB_PORT=$env:DB_PORT=$env:PORT=$env:REDIS_PORT='0'
 if ($B3) { $env:SHUTDOWN_TIMEOUT='9s'; $env:AI_TIMEOUT='20s' }
 $started=$false
 try {
+    # Compare the container's schema with the checkout, not with the image's own files.
+    $versions = Get-ChildItem -LiteralPath ./migrations -File -Filter '*.up.sql' | ForEach-Object {
+        if ($_.Name -cnotmatch '^([0-9]+)_.+\.up\.sql$') { throw "Invalid migration name: $($_.Name)" }
+        [uint64]$Matches[1]
+    }
+    $latest = $versions | Sort-Object -Descending | Select-Object -First 1
+    if (!$latest) { throw 'No numbered up migrations found' }
     Compose config --quiet
     Compose build api tools web mock-ai
     $started=$true
@@ -55,7 +62,7 @@ try {
     Compose run --rm tools up
     Compose run --rm tools version
     $version=Compose exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT version, dirty+0 FROM schema_migrations"'
-    if (($version -join ' ') -notmatch '^6\s+0$'){throw 'Unexpected migration version'}
+    if (($version -join ' ') -notmatch "^${latest}\s+0$") { throw "Expected migration version $latest with dirty=false" }
     $env:E2E_ADMIN_EMAIL='admin@example.test'
     $env:E2E_ADMIN_PASSWORD=$env:STAFF_PASSWORD
     Compose run --rm -e STAFF_PASSWORD --entrypoint /app/admin tools -role admin -email $env:E2E_ADMIN_EMAIL -display-name 'B1 Admin'

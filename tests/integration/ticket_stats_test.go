@@ -14,10 +14,7 @@ import (
 )
 
 func TestTicketStatsHTTP(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal(err)
-	}
+	db := migratedDatabase(t)
 	secret := rand.Text() + rand.Text()
 	jwt, err := auth.NewJWT(secret)
 	if err != nil {

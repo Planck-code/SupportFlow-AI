@@ -92,11 +92,7 @@ func raceActions(t *testing.T, db *gorm.DB, id uint64, pair [2]actionRequest) [2
 }
 
 func TestAssignmentLiveMySQL(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal(err)
-	}
-	assertVersion(t, runner, latestVersion)
+	db := migratedDatabase(t)
 	base, logs := startTestAPI(t, os.Getenv("TEST_DATABASE_NAME"))
 	call := liveRequests(t, base+"/api/v1")
 	users := repository.NewUsers(db)

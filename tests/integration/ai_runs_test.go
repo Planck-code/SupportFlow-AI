@@ -58,11 +58,7 @@ func (r runReply) check(t *testing.T, status int) {
 }
 
 func TestAIRunsLiveMySQL(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal(err)
-	}
-	assertVersion(t, runner, latestVersion)
+	db := migratedDatabase(t)
 	var mode atomic.Value
 	mode.Store("success")
 	entered := make(chan struct{}, 1)

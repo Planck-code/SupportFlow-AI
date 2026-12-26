@@ -58,11 +58,7 @@ func (f lifecycleTest) processing(title string) string {
 }
 
 func TestLifecycleLiveMySQL(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal(err)
-	}
-	assertVersion(t, runner, latestVersion)
+	db := migratedDatabase(t)
 	base, logPath := startTestAPI(t, os.Getenv("TEST_DATABASE_NAME"))
 	base += "/api/v1"
 	ids, tokens, pass := seedTicketActors(t, db, base)

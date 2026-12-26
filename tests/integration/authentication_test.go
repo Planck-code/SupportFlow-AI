@@ -26,11 +26,7 @@ import (
 )
 
 func TestAuthenticationMySQL(t *testing.T) {
-	db, runner := testDatabase(t)
-	if err := runner.Up(); err != nil {
-		t.Fatal("migration failed")
-	}
-	assertVersion(t, runner, latestVersion)
+	db := migratedDatabase(t)
 	users := repository.NewUsers(db)
 	tokens, err := auth.NewJWT(strings.Repeat("integration-test-", 3))
 	if err != nil {

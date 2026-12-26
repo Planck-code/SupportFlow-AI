@@ -33,11 +33,7 @@ func testLoginLimiter(t *testing.T, pool *sql.DB) *ratelimit.Limiter {
 }
 
 func TestLoginLimitLive(t *testing.T) {
-	db, m := testDatabase(t)
-	if err := m.Up(); err != nil {
-		t.Fatal(err)
-	}
-	assertVersion(t, m, latestVersion)
+	db := migratedDatabase(t)
 	var equal int
 	if err := db.Raw("SELECT _utf8mb4'café' COLLATE utf8mb4_0900_ai_ci = _utf8mb4'cafe'").Scan(&equal).Error; err != nil || equal != 1 {
 		t.Fatal("unexpected collation")
