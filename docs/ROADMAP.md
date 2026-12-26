@@ -4,7 +4,7 @@
 > 更新日期为 2026-12-26。
 > 产品约束见 [PRD.md](PRD.md)，目录、表与 API 见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-**[B4.1 已验收](#b41-本地验收记录)，[B4.2 Go CI 已验收](#b42-go-ci-验收记录)，[B4.3 迁移回归已验收](#b43-迁移回归验收记录)。** B1 修正版已通过隔离复验，B2、B3 已有专项验收记录。当前迁移基线为 `000006`。先让其他开发者能在干净环境复现结果，再逐步解决重复写入、权限变化、模型故障与发布恢复问题。
+**[B4.1 已验收](#b41-本地验收记录)，[B4.2 Go CI 已验收](#b42-go-ci-验收记录)，[B4.3 迁移回归已验收](#b43-迁移回归验收记录)，[B4.4 数据库回归已验收](#b44-数据库与限流回归验收记录)。** B1 修正版已通过隔离复验，B2、B3 已有专项验收记录。当前迁移基线为 `000006`。先让其他开发者能在干净环境复现结果，再逐步解决重复写入、权限变化、模型故障与发布恢复问题。
 
 ## 1. 执行方式与全局约束
 
@@ -31,7 +31,7 @@
 
 ## B4 自动化交付与求职演示
 
-复用 [隔离验收脚本](../scripts/test-b1.ps1) 和 [集成测试](../tests/integration)，让测试失败能阻止错误版本通过检查。保留 Windows 本地入口，GitHub Actions 当前执行 B4.2 的 Go 检查。
+复用 [隔离验收脚本](../scripts/test-b1.ps1) 和 [集成测试](../tests/integration)，让测试失败能阻止错误版本通过检查。保留 Windows 本地入口，GitHub Actions 分别执行 B4.2 的 Go 检查与 B4.4 的数据库集成回归。
 
 - [x] **B4.1 统一验收入口和项目状态**（前置 B1～B3）
   - 技术方案：整理 README 的快速启动、三角色演示和验证命令，核对 PRD、架构说明与本表。列清 Go、Node、Docker、PowerShell、浏览器各自用于哪些任务。
@@ -46,6 +46,11 @@
   - 技术方案：核对 [迁移测试](../tests/integration/database_test.go) 与 B1 脚本中写死的版本 6，统一最新版本校验，按外键逆序清理自建表。[B2 基准](../tests/integration/b2_bench_test.go) 单独固定 v5 → v6 的历史对照。
   - 验收标准：空库升级、重复升级、带数据的 v5 → v6、测试库逐步回退及再次升级均通过。用临时测试迁移验证新增一版后最新版本检查仍生效，历史基准仍只比较 v5、v6。
   - [验收记录](#b43-迁移回归验收记录) 覆盖正式 v6、临时 v7、失败清理和三档历史基准。
+
+- [x] **B4.4 在 CI 运行真实 MySQL 和 Redis 回归**（前置 B4.3）
+  - 技术方案：每个作业提供独立 MySQL 库和 Redis 命名空间。等待服务就绪后串行使用同一测试库，运行第 6.2 节的带标签测试。失败也回收本次创建的资源。
+  - 验收标准：CI 报告出现迁移、并发认领、回复回滚、AI 转派、Unicode 登录限流和 Redis 窗口用例。缺失依赖时作业明确失败。连续两轮通过且无残留测试表。
+  - [验收记录](#b44-数据库与限流回归验收记录) 包含作业日志、六项用例、清理和依赖故障验证。
 
 ## 2. 第一阶段：可独立运行的 MVP
 
@@ -352,6 +357,32 @@ pwsh -NoProfile -File ./scripts/test-b1.ps1
 
 格式检查、`go vet ./...`、`go vet -tags='integration,b2bench' ./tests/integration`、`go test -count=1 ./...` 与 `go test -race -count=1 ./...` 均通过。正式迁移保持 `000006`，临时迁移及故障样本不提交。B1 使用本地模拟模型。数据库与 Redis 回归仅在本地执行，未更改 CI。
 
+### B4.4 数据库与限流回归验收记录
+
+**2026-12-26**　基线 `4baf3b5` 的工作流没有运行带 `integration` 标签的测试。提交 `a95eb27` 新增 [独立作业](../.github/workflows/go.yml) 和 [本地共用脚本](../scripts/test-integration.ps1)。[Actions 运行](https://github.com/Planck-code/SupportFlow-AI/actions/runs/51958501710) 与 [回归作业日志](https://github.com/Planck-code/SupportFlow-AI/actions/runs/51958501710/job/160646171945) 记录了 Ubuntu 24.04、Go 1.27.0、MySQL 8.4.13、Redis 7.4 和迁移 `000006` 的验证结果。
+
+**执行方法**　在仓库根目录执行 `pwsh -NoProfile -File ./scripts/test-integration.ps1`。每次生成独立 Compose 项目、随机凭据、动态端口和专用测试库。MySQL 通过账号连接检查、Redis 通过认证 PING 后，在同一库执行两次以下命令。测试包和测试用例串行，测试内部保留真实并发请求。
+
+```bash
+go test -tags=integration -count=1 -p 1 -parallel 1 -v ./tests/integration ./internal/ratelimit
+```
+
+| 验收场景 | 必须实际通过的测试 | CI 第一轮 | CI 第二轮 |
+| --- | --- | --- | --- |
+| 迁移、回退和再升级 | `TestDatabaseAndMigrations` | 通过 | 通过 |
+| 两名客服并发认领同一工单 | `TestAssignmentLiveMySQL` | 通过 | 通过 |
+| 回复或事件写入失败时事务回滚 | `TestMessagesLiveMySQL` | 通过 | 通过 |
+| 模型调用期间转派后重新判权 | `TestAIRunsLiveMySQL` | 通过 | 通过 |
+| Unicode 等价邮箱共享登录额度 | `TestLoginLimitLive` | 通过 | 通过 |
+| Redis 窗口、到期时间和计数上限 | `TestRedisWindow` | 通过 | 通过 |
+| 查询实际库名和 `information_schema.tables` | 预期每轮结束为零表 | 0 | 0 |
+
+**远端实测**　`tests/integration` 两轮分别耗时 37.320 秒、35.498 秒，`internal/ratelimit` 两轮均为 0.209 秒。首次运行前也核对了测试库为空。日志末尾记录了两个容器、MySQL 数据卷和项目网络的移除结果。
+
+**失败与回收**　在 Windows、PowerShell 7.6.9 的独立检出中运行相同脚本。分别让 Redis 和 MySQL 容器在启动时退出，两次脚本均返回 1，未进入第一轮。另在临时副本中注入 `TestB44Probe` 主动失败，脚本返回 1，未启动第二轮。正常运行两轮均通过且无残表。四次运行结束后按项目标签查询容器、网络和卷均为空。故障注入仅在本地进行，临时修改未提交。
+
+普通测试、格式检查、vet 及带标签的 vet 通过。集成作业不合并普通测试覆盖率，不运行前端构建或浏览器，模型使用测试替身。未调整正式迁移、业务逻辑或 Go 依赖。
+
 ## 5. 第一阶段学习顺序
 
 | 顺序 | 知识 | 对应任务与掌握目标 |
@@ -404,6 +435,7 @@ go test -race -count=1 ./...
 | 验证范围 | 已有入口与前提 |
 | --- | --- |
 | 直接运行集成测试 | 配好上述环境后运行 `go test -tags=integration -count=1 -v ./tests/integration ./internal/ratelimit` |
+| CI 与本地共用的独立数据库回归 | `pwsh -NoProfile -File ./scripts/test-integration.ps1`，只启动 MySQL 和 Redis，串行执行两轮并检查残表 |
 | 隔离 Compose、Redis 停启、三角色浏览器及集成测试 | 按 README 准备前端依赖和浏览器，在根目录运行 `pwsh -NoProfile -File ./scripts/test-b1.ps1` |
 | 统计卡片浏览器与迁移 | `pwsh -NoProfile -File ./scripts/test-b2.ps1`，附加 `-Benchmark` 才运行三档基准 |
 | 停机与在途 AI 请求专项 | `pwsh -NoProfile -File ./scripts/test-b1.ps1 -B3`，该分支提前返回，需与普通流程分别执行 |

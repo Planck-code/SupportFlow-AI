@@ -2,7 +2,7 @@
 
 SupportFlow AI 是一个 Go 单体客服工单系统。用户提交问题，客服认领、回复和解决，管理员负责分配与转派。AI 提供分类、摘要和回复草稿，由客服核对后发送。即使模型不可用，客服也能继续处理工单。
 
-**当前进度**　MVP、AI 辅助与 Vue 工作台已验收。B1 登录限流、B2 管理员统计、B3 优雅停机已有隔离验证记录。数据库迁移到 `000006`。[B4.1 本地验收](docs/ROADMAP.md#b41-本地验收记录) 已在两次干净检出中各通过两轮。[B4.2 Go CI](#go-ci-与覆盖率) 已通过远端验收。[B4.3 迁移回归](#迁移回归) 已在正式 v6 和临时 v7 上验证。
+**当前进度**　MVP、AI 辅助与 Vue 工作台已验收。B1 登录限流、B2 管理员统计、B3 优雅停机已有隔离验证记录。数据库迁移到 `000006`。[B4.1 本地验收](docs/ROADMAP.md#b41-本地验收记录) 已在两次干净检出中各通过两轮。[B4.2 Go CI](#go-ci-与覆盖率) 已通过远端验收。[B4.3 迁移回归](#迁移回归) 已在正式 v6 和临时 v7 上验证。[B4.4 数据库回归](#mysql-与-redis-回归) 已接入 CI。
 
 [快速启动](#从空环境启动-docker-演示) · [三角色操作](#三角色演示) · [验证命令](#验证命令) · [接口索引](#api-与-postman) · [常见问题](#常见问题) · [开发路线与实测](docs/ROADMAP.md)
 
@@ -28,6 +28,7 @@ flowchart LR
 | 手动演示 Vue 工作台 | 在上述环境加一个浏览器。API 地址和网页地址端口不同 |
 | 本地 Go 开发、单元测试和 vet | Go 1.27.0 或兼容版本。竞态检测还需支持的工具链。运行 API 和真实集成测试需 MySQL 和 Redis |
 | 本地前端开发和构建 | Node.js 24、npm。Vite 联调需要可访问的 API |
+| 独立 MySQL 与 Redis 集成回归 | Go、PowerShell 7.3+、Docker Linux 容器及支持 `up --wait --wait-timeout` 的 Compose |
 | 自动浏览器和集成回归 | Windows、PowerShell 7.3+、Docker Desktop、Go、Node.js、npm 和已安装的 Edge。也可设 `$env:E2E_BROWSER='chrome'` 使用 Chrome |
 
 ## 从空环境启动 Docker 演示
@@ -176,6 +177,7 @@ if ($LASTEXITCODE) { throw 'B1 failed' }
 | 验证范围 | 命令及预期 |
 | --- | --- |
 | Go 基础检查 | `gofmt -l cmd internal tests scripts` 无文件名输出，`go test -count=1 ./...` 和 `go vet ./...` 成功。需要时另跑 `go test -race -count=1 ./...` |
+| B4.4 数据库与限流回归 | `pwsh -NoProfile -File ./scripts/test-integration.ps1`。两轮均通过并且无残表，详见 [MySQL 与 Redis 回归](#mysql-与-redis-回归) |
 | B1 浏览器与集成回归 | 上面完整命令应通过 Redis 停启、登录 429/503、三角色用例和两个带标签的 Go 测试包。默认使用 Edge，Chrome 用户先设置 `$env:E2E_BROWSER='chrome'` |
 | B2 统计与迁移 | `pwsh -NoProfile -File ./scripts/test-b2.ps1`。独立运行统计卡片浏览器用例。附加 `-Benchmark` 才执行三档 SQL 基准 |
 | B3 停机专项 | `pwsh -NoProfile -File ./scripts/test-b1.ps1 -B3`。分别验证正常排空与强制取消。此分支提前返回，需另外运行普通 B1 流程 |
@@ -185,7 +187,7 @@ if ($LASTEXITCODE) { throw 'B1 failed' }
 
 ## Go CI 与覆盖率
 
-[Go CI](https://github.com/Planck-code/SupportFlow-AI/actions/workflows/go.yml) 在推送、拉取请求或手动触发时运行。[工作流](.github/workflows/go.yml) 从 `go.mod` 读取 Go 版本，在 Ubuntu 上依次检查格式、vet、普通测试、竞态，再分别构建 `api`、`admin` 和 `migrate`。任一步失败，后面的检查停止。构建只验证能否生成二进制文件，不发布程序。
+[Go CI](https://github.com/Planck-code/SupportFlow-AI/actions/workflows/go.yml) 在推送、拉取请求或手动触发时运行。[工作流](.github/workflows/go.yml) 从 `go.mod` 读取 Go 版本。在 Ubuntu 上，`Go checks and builds` 与 `MySQL and Redis regression` 两个作业独立运行。前者依次检查格式、vet、普通测试、竞态，再分别构建 `api`、`admin` 和 `migrate`。任一步失败，该作业的后续检查停止。构建只验证能否生成二进制文件，不发布程序。
 
 在干净的 LF 检出中，可以从仓库根目录用 PowerShell 复核。需要 Go、已启用的 CGO 和支持竞态检测的 C 编译器，无需 MySQL、Redis、Node.js 或模型密钥。
 
@@ -204,7 +206,21 @@ go build -trimpath -o ./bin/ ./cmd/api ./cmd/admin ./cmd/migrate
 if ($LASTEXITCODE) { throw 'build failed' }
 ```
 
-在运行摘要查看普通测试的语句覆盖率，或下载 `go-coverage`（保留 14 天）。`coverage.md` 说明统计范围，`functions.txt` 列出函数覆盖率，`coverage.out` 可用 `go tool cover -html coverage.out` 在对应提交中查看。普通测试只统计测试进程中的执行路径。[集成测试](tests/integration/live_api_test.go) 单独构建并启动 API，本作业没有启用 `integration` 标签，也没有采集该子进程的覆盖率。竞态检测单独执行。
+在运行摘要查看普通测试的语句覆盖率，或下载 `go-coverage`（保留 14 天）。`coverage.md` 说明统计范围，`functions.txt` 列出函数覆盖率，`coverage.out` 可用 `go tool cover -html coverage.out` 在对应提交中查看。普通测试只统计测试进程中的执行路径。[集成测试](tests/integration/live_api_test.go) 单独构建并启动 API，集成作业启用 `integration` 标签，其结果单列。普通测试报告没有采集该子进程的覆盖率。竞态检测单独执行。
+
+## MySQL 与 Redis 回归
+
+在仓库根目录执行与 GitHub Actions 的 `MySQL and Redis regression` 作业相同的命令。
+
+```powershell
+pwsh -NoProfile -File ./scripts/test-integration.ps1
+```
+
+[脚本](scripts/test-integration.ps1) 使用独立的 Compose 项目和随机凭据，仅启动 MySQL 8.4.13 与 Redis 7.4。它从 `.env.example` 读取默认配置，使用动态回环端口、独占的 `_test` 库和隔离的 Redis 实例。测试进程各自使用随机限流命名空间。无需开发库、模型密钥、Node.js 或浏览器。
+
+依赖健康后，在同一空库连续运行两轮 `go test -tags=integration -count=1 -p 1 -parallel 1 -v ./tests/integration ./internal/ratelimit`。测试包和测试用例串行执行，认领等用例内部仍会发起并发请求。每轮须通过迁移、并发认领、回复回滚、AI 转派、Unicode 登录限流和 Redis 窗口六项检查。用例缺失、跳过、失败或存在残表都会使作业失败。
+
+在 [Actions](https://github.com/Planck-code/SupportFlow-AI/actions/workflows/go.yml) 的运行摘要查看每轮结果和 `MySQL residual tables = 0`，在作业日志定位具体失败。连接超时时先查看 Docker 和两个容器的健康状态。退出时脚本在 `finally` 中移除本次项目的容器、网络和卷。验收记录见 [B4.4](docs/ROADMAP.md#b44-数据库与限流回归验收记录)。
 
 ## Vue 工单工作台
 
@@ -357,7 +373,7 @@ go build ./cmd/admin
 go build ./cmd/migrate
 ```
 
-**真实 MySQL 和 Redis 集成测试**　优先用上面的 [B1 回归](#验证命令) 自动创建并回收环境。手动运行时，请在独立测试实例中准备专用空库，导入对应的 `DB_*` 和 `REDIS_*` 配置。示例沿用样例账号 `supportflow`，在该测试项目中交互输入 MySQL root 密码。
+**真实 MySQL 和 Redis 集成测试**　可用 [独立回归脚本](#mysql-与-redis-回归) 自动创建并回收环境。手动运行时，请在独立测试实例中准备专用空库，导入对应的 `DB_*` 和 `REDIS_*` 配置。示例沿用样例账号 `supportflow`，在该测试项目中交互输入 MySQL root 密码。
 
 ```powershell
 docker compose exec mysql mysql -uroot -p --execute "CREATE DATABASE supportflow_m2_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL PRIVILEGES ON supportflow_m2_test.* TO 'supportflow'@'%';"
