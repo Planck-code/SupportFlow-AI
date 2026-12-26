@@ -97,3 +97,41 @@ jobs:
 
       - name: Run two isolated rounds and verify cleanup
         run: pwsh -NoProfile -File ./scripts/test-integration.ps1
+
+  browser:
+    name: Web build and browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      E2E_BROWSER: chromium
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install locked web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build production web assets
+        working-directory: web
+        run: npm run build
+
+      - name: Install Chromium and Linux dependencies
+        working-directory: web
+        run: node node_modules/playwright-core/cli.js install --with-deps --no-shell chromium
+
+      - name: Run browser scenarios against the local API
+        run: pwsh -NoProfile -File ./scripts/test-integration.ps1 -Browser

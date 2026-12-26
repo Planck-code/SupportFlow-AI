@@ -3,17 +3,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
+import { launchBrowser, webURL } from './browser.js'
 
-// Run against a disposable Compose deployment with mock-ai -demo-outage.
-test('三角色通过浏览器处理工单与 AI 建议', { timeout: 240000 }, async t => {
-  const { E2E_URL: base, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD, E2E_SCREENSHOTS } = process.env
-  assert.ok(base && ['localhost','127.0.0.1'].includes(new URL(base).hostname) &&
-    E2E_ADMIN_EMAIL && E2E_ADMIN_PASSWORD && process.env.E2E_LOCAL_MOCK === '1',
+test('workspace: 三角色通过浏览器处理工单与 AI 建议', { timeout: 240000 }, async t => {
+  const { E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD, E2E_SCREENSHOTS } = process.env
+  assert.ok(E2E_ADMIN_EMAIL && E2E_ADMIN_PASSWORD && process.env.E2E_LOCAL_MOCK === '1',
     'Configure an isolated local mock environment before running this test.')
-  const browser = await chromium.launch({
-    channel: process.env.E2E_BROWSER || 'msedge', headless: true,
-  })
+  const base = await webURL(t)
+  const browser = await launchBrowser()
   t.after(() => browser.close())
   const errors = []
   async function page() {
@@ -138,7 +135,8 @@ test('三角色通过浏览器处理工单与 AI 建议', { timeout: 240000 }, a
   await tid(a,'copy-ai').click()
   assert.equal(await field(a,'撰写回复').inputValue(),fresh.result.reply_suggestion)
   await reply(a,path,'请确认开票月份，我会协助核对账单记录。',first.id)
-  await tid(a,'priority-select').click()
+  // The POST completes before the detail refresh enables the dropdown.
+  await tid(a,'priority-select').filter({ has: a.locator('input:enabled') }).click()
   await a.getByRole('option',{name:'高优先级'}).click()
   await act(a,'PATCH',path+'/priority',200,()=>tid(a,'save-priority').click())
   await analyze()
@@ -164,14 +162,15 @@ test('三角色通过浏览器处理工单与 AI 建议', { timeout: 240000 }, a
   assert.equal(await tid(admin,'generate-ai').count(),0)
   assert.equal(await tid(admin,'send-reply').count(),0)
   async function assign(agent){
-    await tid(admin,'assignee-select').click()
+    const assignee = tid(admin,'assignee-select').filter({ has: admin.locator('input:enabled') })
+    await assignee.click()
     const option = admin.getByRole('option',{name:agent.display_name+' #'+agent.id,exact:true})
     while (!await option.count()) {
       await admin.keyboard.press('Escape')
       const next = admin.locator('.properties .btn-next')
       assert.ok(await next.isEnabled(), 'created agent must appear in the directory')
       await act(admin,'GET','/admin/agents',200,()=>next.click())
-      await tid(admin,'assignee-select').click()
+      await assignee.click()
     }
     await option.click()
     await act(admin,'PUT',handoff+'/assignee',200,()=>tid(admin,'assign-ticket').click())

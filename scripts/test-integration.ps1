@@ -1,5 +1,7 @@
 #requires -Version 7.3
 # Run in a fresh pwsh process. Only the two disposable data services are started.
+param([switch]$Browser)
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -36,6 +38,40 @@ function Assert-EmptySchema {
     Write-Report 'MySQL residual tables = 0'
 }
 
+function Invoke-BrowserTests([string]$Filter, [string[]]$Cases) {
+    $labels = @{
+        workspace = '三角色工单与 AI 建议'
+        login429  = '登录 429 与等待秒数'
+        login503  = 'Redis 停机时登录 503'
+        filters   = '统计卡片筛选'
+        stale     = '旧响应覆盖保护'
+    }
+    $passed = @{}
+    go test '-tags=integration,browser' -count=1 -p 1 -parallel 1 -v -run $Filter ./tests/integration |
+        ForEach-Object {
+            Write-Host $_
+            if ($_ -cmatch 'browser PASS (\w+)$') {
+                $passed[$Matches[1]] = $true
+            }
+            if ($_ -cmatch 'model requests: (\d+) loopback, (\d+) external$') {
+                Write-Report "- 模型请求：本地模拟 $($Matches[1]) 次，真实模型 $($Matches[2]) 次。"
+            }
+        }
+    foreach ($name in $Cases) {
+        if (!$passed[$name]) { throw "Missing or skipped browser case: $name" }
+        Write-Report "- PASS $($labels[$name]) ($name)"
+    }
+    Assert-EmptySchema
+}
+
+if ($Browser) {
+    Push-Location web
+    try {
+        if (!(Test-Path -LiteralPath dist/index.html)) { throw 'Run npm ci and npm run build in web first' }
+        node --input-type=module -e "import { launchBrowser } from './tests/browser.js'; const b = await launchBrowser(); console.log('Browser:', b.version()); await b.close()"
+    } finally { Pop-Location }
+}
+
 $required = [ordered]@{
     TestDatabaseAndMigrations = '迁移与回退'
     TestAssignmentLiveMySQL   = '并发认领'
@@ -52,6 +88,15 @@ try {
     $env:REDIS_PORT = ((Invoke-Compose port redis 6379) -split ':')[-1]
     $env:DB_NAME = 'unused_application_schema'
     Assert-EmptySchema
+    if ($Browser) {
+        Write-Report '### Web · Browser checks'
+        $env:B2_BROWSER = '1'
+        Invoke-BrowserTests '^(TestWorkspaceBrowser|TestTicketStatsHTTP)$' @('workspace', 'login429', 'filters', 'stale')
+        Invoke-Compose stop redis
+        if (Invoke-Compose ps -q --status running redis) { throw 'Redis is still running' }
+        Invoke-BrowserTests '^TestRedisOutageBrowser$' @('login503')
+        return
+    }
     foreach ($round in 1, 2) {
         Write-Report "### MySQL + Redis · Round $round"
         $passed = @{}

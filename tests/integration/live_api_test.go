@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -100,5 +101,31 @@ func liveRequests(t *testing.T, base string) func(method, path, token string, in
 			t.Fatal("invalid error envelope")
 		}
 		return m
+	}
+}
+
+// Run Vite preview against this test's API, never a previously configured demo.
+func runBrowser(t *testing.T, base, suite string, cases ...string) {
+	t.Helper()
+	cmd := exec.Command("node", "--test", "--test-reporter=tap", "tests/"+suite+".test.js")
+	cmd.Dir = "../../web"
+	cmd.Env = append(os.Environ(), "API_PROXY_TARGET="+base, "E2E_URL=", "E2E_SCREENSHOTS=")
+	out, err := cmd.CombinedOutput()
+	// Playwright diagnostics can include form values. Report only case IDs and source locations.
+	if bytes.Contains(out, []byte("Cannot launch browser")) {
+		t.Fatal("Cannot launch browser. Install it and check E2E_BROWSER.")
+	}
+	for _, name := range cases {
+		// TAP also prints "ok" for skipped tests. Do not count directives as passes.
+		passed := regexp.MustCompile("(?m)^ok [0-9]+ - " + regexp.QuoteMeta(name) + ":[^#\\r\\n]+\\r?$")
+		if !passed.Match(out) {
+			details := regexp.MustCompile(`[\w.-]+\.test\.js:\d+:\d+|\w+Error|\w+\.\w+: Timeout \d+ms|ERR_[A-Z_]+`).FindAll(out, 8)
+			t.Errorf("failed, missing or skipped browser case %s %s", name, details)
+			continue
+		}
+		t.Logf("browser PASS %s", name)
+	}
+	if err != nil {
+		t.Fatalf("browser suite %s: %v", suite, err)
 	}
 }

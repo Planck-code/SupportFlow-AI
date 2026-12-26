@@ -115,7 +115,11 @@ try {
     if ($fakeCount){throw 'Client-supplied forwarding header reached the counter'}
 
     Push-Location web
-    try{npm.cmd run test:e2e;if($LASTEXITCODE -ne 0){throw 'Browser regression failed'}}finally{Pop-Location}
+    try {
+        $npm = if ($IsWindows) { 'npm.cmd' } else { 'npm' }
+        & $npm run test:e2e
+        if ($LASTEXITCODE -ne 0) { throw 'Browser regression failed' }
+    } finally { Pop-Location }
     Compose exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE supportflow_b1_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL ON supportflow_b1_test.* TO supportflow;"'
     # Pass host settings only to the Go tests, then restore Compose's dynamic port settings.
     $env:DB_PORT=Port mysql 3306

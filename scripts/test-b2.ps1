@@ -28,8 +28,9 @@ try {
     if (!$ready) { throw 'Disposable MySQL instance did not become ready.' }
     Push-Location web
     try {
-        npm.cmd ci
-        npm.cmd run build
+        $npm = if ($IsWindows) { 'npm.cmd' } else { 'npm' }
+        & $npm ci
+        & $npm run build
     } finally { Pop-Location }
     $env:B2_BROWSER = '1'
     go test -count=1 -v -tags=integration -run '^(TestTicketStatsHTTP|TestDatabaseAndMigrations)$' ./tests/integration

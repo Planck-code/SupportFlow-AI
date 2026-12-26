@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
-	"os/exec"
 	"testing"
 
 	"github.com/Planck-code/SupportFlow-AI/internal/auth"
@@ -91,11 +90,7 @@ func TestTicketStatsHTTP(t *testing.T) {
 		}
 	}
 	if os.Getenv("B2_BROWSER") == "1" {
-		cmd := exec.Command("node", "--test", "tests/ticket-stats.test.js")
-		cmd.Dir = "../../web"
-		cmd.Env = append(os.Environ(), "API_PROXY_TARGET="+base, "B2_TEST_TOKEN="+tokens["admin"])
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("browser check: %v\n%s", err, out)
-		}
+		t.Setenv("B2_TEST_TOKEN", tokens["admin"])
+		runBrowser(t, base, "ticket-stats", "filters", "stale")
 	}
 }
